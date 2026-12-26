@@ -9,7 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import * as nodePath from "path";
 import { sendCommand } from "../bridge/pixelorama_client.js";
-import { coerceInt, coerceFloat, layerHandleSchema, framesArraySchema, frameRangeFields } from "../utils/schema_helpers.js";
+import { coerceInt, coerceFloat, coerceBool, layerHandleSchema, framesArraySchema, frameRangeFields } from "../utils/schema_helpers.js";
 import { resolveSafeDirectory, resolveSafeOutputFile, sanitizeAssetName } from "../utils/path_guard.js";
 
 export function registerFrameTools(server: McpServer): void {
@@ -763,6 +763,302 @@ export function registerFrameTools(server: McpServer): void {
               : `❌ ${result.error}`,
           },
         ],
+      };
+    }
+  );
+
+  server.tool(
+    "get_cel",
+    "Inspect one cel: opacity, z-index, compact offset, image size, and whether it is linked to other frames.",
+    {
+      layer: layerHandleSchema,
+      frame: coerceInt(0).optional().describe("Frame index (defaults to active frame)"),
+    },
+    async ({ layer, frame }) => {
+      const params: Record<string, unknown> = {};
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      const result = await sendCommand("get_cel", params);
+      if (result.success && result.data) {
+        const d = result.data;
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Cel frame ${d.frame} layer ${d.layer} ("${d.layer_name}"):\n- opacity: ${d.opacity}\n- z_index: ${d.z_index}\n- offset: [${d.offset}]\n- image_size: [${d.image_size}]\n- linked: ${d.linked} (${d.link_count} cels)`,
+            },
+          ],
+        };
+      }
+      return { content: [{ type: "text" as const, text: `❌ ${result.error}` }] };
+    }
+  );
+
+  server.tool(
+    "set_cel_opacity",
+    "Set per-cel opacity (multiplies layer opacity). Supports a single frame or a frame range/tag.",
+    {
+      opacity: coerceFloat(0, 1).describe("Cel opacity from 0 (transparent) to 1 (opaque)"),
+      layer: layerHandleSchema,
+      frame: coerceInt(0).optional().describe("Single target frame index"),
+      ...frameRangeFields,
+    },
+    async ({ opacity, layer, frame, frames, from_frame, to_frame, tag, all_frames }) => {
+      const params: Record<string, unknown> = { opacity };
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      if (frames !== undefined) params.frames = frames;
+      if (from_frame !== undefined) params.from_frame = from_frame;
+      if (to_frame !== undefined) params.to_frame = to_frame;
+      if (tag !== undefined) params.tag = tag;
+      if (all_frames !== undefined) params.all_frames = all_frames;
+      const result = await sendCommand("set_cel_opacity", params);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Set cel opacity to ${opacity} on layer ${result.data?.layer} frames [${(result.data?.frames as number[] | undefined)?.join(",") ?? ""}]`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "set_cel_z_index",
+    "Set a cel's individual draw-order offset. Non-zero z-index lets a cel render above or below its layer on specific frames.",
+    {
+      z_index: coerceInt().describe("Cel z-index offset (0 = default layer order)"),
+      layer: layerHandleSchema,
+      frame: coerceInt(0).optional().describe("Single target frame index"),
+      ...frameRangeFields,
+    },
+    async ({ z_index, layer, frame, frames, from_frame, to_frame, tag, all_frames }) => {
+      const params: Record<string, unknown> = { z_index };
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      if (frames !== undefined) params.frames = frames;
+      if (from_frame !== undefined) params.from_frame = from_frame;
+      if (to_frame !== undefined) params.to_frame = to_frame;
+      if (tag !== undefined) params.tag = tag;
+      if (all_frames !== undefined) params.all_frames = all_frames;
+      const result = await sendCommand("set_cel_z_index", params);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Set cel z_index to ${z_index} on layer ${result.data?.layer}`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "link_cels",
+    "Link cels on the same layer across frames so they share pixel content. Editing one linked cel updates the others. Defaults to every frame when no frame selector is given.",
+    {
+      layer: layerHandleSchema,
+      frame: coerceInt(0).optional().describe("Optional single frame (must be combined with other frames to link)"),
+      ...frameRangeFields,
+    },
+    async ({ layer, frame, frames, from_frame, to_frame, tag, all_frames }) => {
+      const params: Record<string, unknown> = {};
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      if (frames !== undefined) params.frames = frames;
+      if (from_frame !== undefined) params.from_frame = from_frame;
+      if (to_frame !== undefined) params.to_frame = to_frame;
+      if (tag !== undefined) params.tag = tag;
+      if (all_frames !== undefined) params.all_frames = all_frames;
+      const result = await sendCommand("link_cels", params);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Linked cels on layer ${result.data?.layer} frames [${(result.data?.frames as number[] | undefined)?.join(",") ?? ""}] from source frame ${result.data?.source_frame}`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "unlink_cels",
+    "Unlink cels so each frame keeps an independent copy of the current shared content.",
+    {
+      layer: layerHandleSchema,
+      frame: coerceInt(0).optional().describe("Single frame to unlink (defaults to active frame)"),
+      ...frameRangeFields,
+    },
+    async ({ layer, frame, frames, from_frame, to_frame, tag, all_frames }) => {
+      const params: Record<string, unknown> = {};
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      if (frames !== undefined) params.frames = frames;
+      if (from_frame !== undefined) params.from_frame = from_frame;
+      if (to_frame !== undefined) params.to_frame = to_frame;
+      if (tag !== undefined) params.tag = tag;
+      if (all_frames !== undefined) params.all_frames = all_frames;
+      const result = await sendCommand("unlink_cels", params);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Unlinked ${(result.data?.frames as number[] | undefined)?.length ?? 0} cel(s) on layer ${result.data?.layer}`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "move_frame",
+    "Move an animation frame from one timeline index to another. Undoable via Pixelorama's move_frames API.",
+    {
+      from_frame: coerceInt(0).describe("Source frame index to move"),
+      to_frame: coerceInt(0).describe("Destination frame index"),
+    },
+    async ({ from_frame, to_frame }) => {
+      const result = await sendCommand("move_frame", { from_frame, to_frame });
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Moved frame ${from_frame} → ${to_frame} (total frames: ${result.data?.total_frames})`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "play_animation",
+    "Start Pixelorama timeline playback so the animation can be previewed in the editor.",
+    {
+      forward: coerceBool().default(true).describe("Play forward when true, backward when false"),
+    },
+    async ({ forward }) => {
+      const result = await sendCommand("play_animation", { forward });
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Animation playing ${forward ? "forward" : "backward"} at ${result.data?.fps} FPS`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "stop_animation",
+    "Stop Pixelorama timeline playback.",
+    {},
+    async () => {
+      const result = await sendCommand("stop_animation", {});
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success ? "✅ Animation stopped" : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "get_cel_offset",
+    "Return a compact cel's canvas offset. Drawing tools stay in canvas coordinates; use this plus set_cel_offset to place content outside the canvas.",
+    {
+      layer: layerHandleSchema,
+      frame: coerceInt(0).optional().describe("Frame index (defaults to active frame)"),
+    },
+    async ({ layer, frame }) => {
+      const params: Record<string, unknown> = {};
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      const result = await sendCommand("get_cel_offset", params);
+      return {
+        content: [{
+          type: "text" as const,
+          text: result.success
+            ? `Cel offset: [${result.data?.offset}]`
+            : `❌ ${result.error}`,
+        }],
+      };
+    }
+  );
+
+  server.tool(
+    "set_cel_offset",
+    "Move a compact cel's offset without rewriting pixels. Undoable. Use this when content must live outside the canvas bounds.",
+    {
+      x: coerceInt().optional().describe("Offset X"),
+      y: coerceInt().optional().describe("Offset Y"),
+      offset: z.tuple([coerceInt(), coerceInt()]).optional().describe("Offset as [x, y]"),
+      layer: layerHandleSchema,
+      frame: coerceInt(0).optional(),
+    },
+    async ({ x, y, offset, layer, frame }) => {
+      if (offset === undefined && (x === undefined || y === undefined)) {
+        return {
+          content: [{
+            type: "text" as const,
+            text: "❌ set_cel_offset requires offset [x, y] or both x and y",
+          }],
+        };
+      }
+      const params: Record<string, unknown> = {};
+      if (x !== undefined) params.x = x;
+      if (y !== undefined) params.y = y;
+      if (offset !== undefined) params.offset = offset;
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      const result = await sendCommand("set_cel_offset", params);
+      return {
+        content: [{
+          type: "text" as const,
+          text: result.success
+            ? `✅ Cel offset set to [${result.data?.offset}]`
+            : `❌ ${result.error}`,
+        }],
+      };
+    }
+  );
+
+  server.tool(
+    "get_cel_image_size",
+    "Return a compact cel's image size and offset. get_pixel / draw_pixels remain canvas-space.",
+    {
+      layer: layerHandleSchema,
+      frame: coerceInt(0).optional(),
+    },
+    async ({ layer, frame }) => {
+      const params: Record<string, unknown> = {};
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      const result = await sendCommand("get_cel_image_size", params);
+      return {
+        content: [{
+          type: "text" as const,
+          text: result.success
+            ? `Cel image size [${result.data?.image_size}], offset [${result.data?.offset}]`
+            : `❌ ${result.error}`,
+        }],
       };
     }
   );

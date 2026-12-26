@@ -127,6 +127,205 @@ assert(
   'export_godot_spriteframes schema accepts extrude=1'
 );
 
+// 7. Verify v0.4.0 high-value tools are registered and parse valid args
+const v4Tools = [
+  'get_selection',
+  'fill_selection',
+  'erase_selection',
+  'copy_selection',
+  'paste_selection',
+  'crop_to_selection',
+  'flip_canvas',
+  'rotate_canvas',
+  'set_grid',
+  'add_guide',
+  'get_guides',
+  'clear_guides',
+  'set_color_mode',
+  'get_cel',
+  'set_cel_opacity',
+  'set_cel_z_index',
+  'link_cels',
+  'unlink_cels',
+  'move_frame',
+  'play_animation',
+  'stop_animation',
+  'set_layer_new_cels_linked',
+];
+for (const toolName of v4Tools) {
+  assert(Boolean(toolsMap[toolName]), `v0.4.0 tool '${toolName}' is registered`);
+}
+assert(
+  toolsMap['fill_selection'].inputSchema.safeParse({ color: '#ff0000', blend: false }).success === true,
+  'fill_selection schema accepts hex color'
+);
+assert(
+  toolsMap['rotate_canvas'].inputSchema.safeParse({ degrees: 90, clockwise: true }).success === true,
+  'rotate_canvas schema accepts 90 degrees'
+);
+assert(
+  toolsMap['link_cels'].inputSchema.safeParse({ frames: [0, 1, 2], layer: 'Body' }).success === true,
+  'link_cels schema accepts frames list and layer name'
+);
+assert(
+  toolsMap['add_guide'].inputSchema.safeParse({ type: 'vertical', position: 16 }).success === true,
+  'add_guide schema accepts vertical guide'
+);
+
+// 8. Verify tilemap layer tools are registered and parse valid args
+const tilemapTools = [
+  'create_tilemap_layer',
+  'set_tilemap_mode',
+  'place_tile',
+  'set_autotiling_bits',
+  'enable_autotiling',
+  'get_tilemap_info',
+];
+for (const toolName of tilemapTools) {
+  assert(Boolean(toolsMap[toolName]), `tilemap tool '${toolName}' is registered`);
+}
+assert(
+  toolsMap['create_tilemap_layer'].inputSchema.safeParse({
+    name: 'Dungeon',
+    tile_size: [16, 16],
+    shape: 'rectangular',
+    place_only: false,
+  }).success === true,
+  'create_tilemap_layer schema accepts Vector2i tile_size and rectangular shape'
+);
+assert(
+  toolsMap['create_tilemap_layer'].inputSchema.safeParse({ shape: 'isometric', tile_size: 32 }).success === true,
+  'create_tilemap_layer schema accepts isometric shape'
+);
+assert(
+  toolsMap['set_tilemap_mode'].inputSchema.safeParse({ mode: 'draw_tiles' }).success === true,
+  'set_tilemap_mode schema accepts draw_tiles'
+);
+assert(
+  toolsMap['place_tile'].inputSchema.safeParse({
+    layer_id: 'layer_1',
+    x: 2,
+    y: 3,
+    tile_index: 1,
+    rotation: 90,
+    flip_h: false,
+    flip_v: true,
+  }).success === true,
+  'place_tile schema accepts tile coordinates, rotation, and flips'
+);
+assert(
+  toolsMap['set_autotiling_bits'].inputSchema.safeParse({
+    layer_id: 'layer_1',
+    tile_index: 1,
+    bits: [1, 0, 1, 0, 1, 0, 1, 0],
+  }).success === true,
+  'set_autotiling_bits schema accepts an 8-flag array'
+);
+assert(
+  toolsMap['set_autotiling_bits'].inputSchema.safeParse({ tile_index: 2, bits: 0b00010001 }).success === true,
+  'set_autotiling_bits schema accepts a bitmask'
+);
+assert(
+  toolsMap['enable_autotiling'].inputSchema.safeParse({ layer_id: 1, enabled: true }).success === true,
+  'enable_autotiling schema accepts enabled=true'
+);
+assert(
+  toolsMap['get_tilemap_info'].inputSchema.safeParse({}).success === true,
+  'get_tilemap_info schema accepts empty args'
+);
+
+// 9. Feature-suite tools (0.7.0)
+const suiteTools = [
+  'select_polygon', 'select_ellipse', 'select_lasso', 'get_selection_bounds',
+  'expand_selection', 'contract_selection', 'move_selection', 'border_selection',
+  'get_cel_offset', 'set_cel_offset',
+  'get_cel_image_size', 'enable_indexed_mode', 'set_indexed_palette', 'get_indexed_info',
+  'add_audio_layer', 'set_audio_start_frame', 'get_audio_info',
+  'replace_audio', 'set_audio_visible',
+  'list_layer_effects', 'add_layer_effect', 'remove_layer_effect',
+  'set_layer_effect_parameter', 'reorder_layer_effects', 'list_custom_effects',
+  'set_layer_effects_enabled', 'apply_layer_effect',
+  'add_keyframe', 'remove_keyframe', 'list_keyframes', 'set_keyframe_interpolation',
+  'add_3d_layer', 'add_3d_object', 'import_gltf', 'import_obj', 'set_3d_transform',
+  'set_3d_material', 'animate_3d_property', 'list_3d_objects', 'draw_on_3d',
+  'get_3d_object', 'remove_3d_object', 'add_3d_light', 'get_3d_camera', 'set_3d_camera',
+  'bake_3d_frame',
+  'set_reference_image', 'list_reference_images', 'update_reference_image',
+  'remove_reference_image', 'draw_brush_stroke',
+];
+for (const toolName of suiteTools) {
+  assert(Boolean(toolsMap[toolName]), `suite tool '${toolName}' is registered`);
+}
+assert(
+  toolsMap['select_polygon'].inputSchema.safeParse({
+    points: [{ x: 1, y: 1 }, { x: 8, y: 2 }, { x: 4, y: 9 }],
+    mode: 'replace',
+  }).success === true,
+  'select_polygon schema accepts points and replace mode'
+);
+assert(
+  toolsMap['select_polygon'].inputSchema.safeParse({
+    points: [[1, 1], [8, 2], [4, 9]],
+    mode: 'replace',
+  }).success === true,
+  'select_polygon schema accepts [x, y] points'
+);
+assert(
+  toolsMap['select_ellipse'].inputSchema.safeParse({ x: 2, y: 2, width: 10, height: 6, mode: 'add' }).success === true,
+  'select_ellipse schema accepts bounds and add mode'
+);
+assert(
+  toolsMap['add_3d_object'].inputSchema.safeParse({
+    type: 'box',
+    position: [0, 0, 0],
+    rotation: [0, 45, 0],
+    scale: [1, 1, 1],
+  }).success === true,
+  'add_3d_object schema accepts box transform'
+);
+assert(
+  toolsMap['add_keyframe'].inputSchema.safeParse({
+    property: 'opacity',
+    frame: 0,
+    value: 0.5,
+    transition: 'linear',
+    easing: 'in',
+  }).success === true,
+  'add_keyframe schema accepts opacity keys'
+);
+assert(
+  toolsMap['add_layer_effect'].inputSchema.safeParse({ effect_type: 'drop_shadow' }).success === true,
+  'add_layer_effect schema accepts drop_shadow'
+);
+assert(
+  toolsMap['draw_brush_stroke'].inputSchema.safeParse({
+    points: [{ x: 1, y: 1 }, { x: 4, y: 5 }],
+    color: '#ffffff',
+    size: 3,
+  }).success === true,
+  'draw_brush_stroke schema accepts a polyline'
+);
+assert(
+  toolsMap['set_cel_offset'].inputSchema.safeParse({ x: -4, y: 2 }).success === true,
+  'set_cel_offset schema accepts signed offsets'
+);
+assert(
+  toolsMap['set_cel_offset'].inputSchema.safeParse({ x: -4 }).success === true,
+  'set_cel_offset schema accepts a partial coordinate object; the handler still requires x and y or offset'
+);
+assert(
+  toolsMap['add_3d_light'].inputSchema.safeParse({ type: 'omni_light', energy: 1.5 }).success === true,
+  'add_3d_light schema accepts omni_light'
+);
+assert(
+  toolsMap['set_3d_camera'].inputSchema.safeParse({ fov: 50, position: [0, 1, 4] }).success === true,
+  'set_3d_camera schema accepts fov and position'
+);
+assert(
+  toolsMap['apply_layer_effect'].inputSchema.safeParse({ index: 0 }).success === true,
+  'apply_layer_effect schema accepts index'
+);
+
 console.log(`\n========================================`);
 console.log(`Schema Test Results: ${passed} PASSED, ${failed} FAILED`);
 console.log(`========================================\n`);

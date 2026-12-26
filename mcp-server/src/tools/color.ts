@@ -501,4 +501,62 @@ export function registerColorTools(server: McpServer): void {
       };
     }
   );
+
+  server.tool(
+    "enable_indexed_mode",
+    "Switch the project into indexed color mode. Alias of set_color_mode({mode:'indexed'}).",
+    {},
+    async () => {
+      const result = await sendCommand("enable_indexed_mode", {});
+      return {
+        content: [{
+          type: "text" as const,
+          text: result.success ? "✅ Indexed color mode enabled" : `❌ ${result.error}`,
+        }],
+      };
+    }
+  );
+
+  server.tool(
+    "set_indexed_palette",
+    "Enable indexed mode and assign a palette by name. Creates the palette if colors are provided and the name is missing. Optional remap snaps existing pixels.",
+    {
+      name: z.string().optional().describe("Palette name to activate"),
+      colors: safeJsonArray(z.string()).optional().describe("Optional hex colors used when creating a missing palette"),
+      remap: coerceBool().default(false).describe("If true, remap canvas pixels onto the indexed palette"),
+    },
+    async ({ name, colors, remap }) => {
+      const params: Record<string, unknown> = { remap };
+      if (name !== undefined) params.name = name;
+      if (colors !== undefined) params.colors = colors;
+      const result = await sendCommand("set_indexed_palette", params);
+      return {
+        content: [{
+          type: "text" as const,
+          text: result.success
+            ? `✅ Indexed palette "${result.data?.palette_name}" (${result.data?.color_count} colors)`
+            : `❌ ${result.error}`,
+        }],
+      };
+    }
+  );
+
+  server.tool(
+    "get_indexed_info",
+    "Report whether the project is indexed, the active palette name, and its color count.",
+    {},
+    async () => {
+      const result = await sendCommand("get_indexed_info", {});
+      if (result.success && result.data) {
+        const d = result.data;
+        return {
+          content: [{
+            type: "text" as const,
+            text: `Indexed=${d.is_indexed}, palette="${d.palette_name}", colors=${d.color_count}`,
+          }],
+        };
+      }
+      return { content: [{ type: "text" as const, text: `❌ ${result.error}` }] };
+    }
+  );
 }

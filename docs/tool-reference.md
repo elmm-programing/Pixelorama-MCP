@@ -19,6 +19,10 @@ All MCP tools exposed by Pixelorama-MCP. They communicate via HTTP REST on `loca
 10. [Procedural Game Art](#10-procedural-game-art)
 11. [Tilemaps & Tilesets](#11-tilemaps--tilesets)
 12. [Direct Godot 4 Resource Export](#12-direct-godot-4-resource-export)
+18. [3D Layers](#18-3d-layers)
+19. [Audio Layers](#19-audio-layers)
+20. [Layer FX & Keyframes](#20-layer-fx--keyframes)
+21. [Compact Cels, Indexed Mode & Polish](#21-compact-cels-indexed-mode--polish)
 
 ---
 
@@ -196,6 +200,65 @@ Automatically trims and crops the canvas to fit the bounding box of all non-tran
 
 ---
 
+### `crop_to_selection`
+Crops the canvas to the current selection rectangle using Pixelorama's native undoable crop.
+
+```json
+{ "success": true, "data": { "original_size": [64, 64], "new_size": [16, 16] } }
+```
+
+---
+
+### `flip_canvas`
+Flips pixel content across the project (or selected layers/frames). Prefer this over per-layer mirroring when the whole sprite or tileset should reverse.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `axis` | string | `horizontal` | `horizontal`, `vertical`, or `both` |
+| `all_frames` | boolean | `true` | Flip every frame |
+| `all_layers` | boolean | `true` | Flip every pixel layer |
+| `layer` | number \| string | — | Target layer when `all_layers` is false |
+| `frame` / `frames` / `from_frame` / `to_frame` / `tag` | — | — | Frame selectors when `all_frames` is false |
+
+---
+
+### `rotate_canvas`
+Rotates the entire project by 90-degree increments. 90° and 270° swap canvas width and height.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `degrees` | number | `90` | Multiple of 90; negative values reverse direction |
+| `clockwise` | boolean | `true` | Clockwise when true |
+
+---
+
+### `set_grid`
+Shows or hides the canvas grid and optional 1px pixel grid. Optionally sets grid cell size.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | boolean | `true` | Rectangular grid overlay |
+| `pixel_grid` | boolean | `false` | 1px pixel grid overlay |
+| `width` / `height` | number | — | Optional grid cell size |
+
+---
+
+### `add_guide` / `get_guides` / `clear_guides`
+Ruler guides for alignment. `add_guide` takes `type` (`horizontal` or `vertical`) and `position` in pixels. `clear_guides` preserves symmetry guides.
+
+---
+
+### `set_color_mode`
+Switches the project between `rgba` and `indexed` color mode. Indexed mode snaps drawing to the active palette.
+
+### `set_reference_image`
+Loads a raster file as a Pixelorama reference image. Optional `opacity`, `x`, and `y`.
+
+### `list_reference_images` / `update_reference_image` / `remove_reference_image`
+Inspect, edit (`opacity`, `x`/`y`, `visible`), or remove a reference image by `index`.
+
+---
+
 ### `scale_canvas`
 Scales the canvas using pixel-perfect nearest-neighbor interpolation. Use integer factors (`2`, `3`, `4`) for crisp retro upscale.
 
@@ -349,6 +412,9 @@ Draws a straight line using Bresenham's algorithm.
 | `frame` | number | — | Optional target frame index |
 
 ---
+
+### `draw_brush_stroke`
+Stamps a circular brush along a polyline. `size` is diameter; `hardness` `1` is a hard disk.
 
 ### `draw_polygon`
 Draws a polygon from a vertex array.
@@ -527,6 +593,27 @@ Switches the active frame for drawing.
 
 ---
 
+### `get_cel`
+Inspects one cel: opacity, z-index, compact offset, image size, and link state.
+
+### `get_cel_offset` / `set_cel_offset` / `get_cel_image_size`
+Thin helpers around compact cels (Pixelorama 1.2.4+). `set_cel_offset` is undoable and requires `offset: [x, y]` or both `x` and `y`. `get_pixel`, `get_pixels`, and `draw_pixels` stay in canvas coordinates. To place pixels outside the canvas, set the cel offset and commit through the compact path; drawing tools do not silently drop the offset.
+
+### `set_cel_opacity` / `set_cel_z_index`
+Sets per-cel opacity (`0..1`) or draw-order `z_index`. Both accept frame-range selectors.
+
+### `link_cels` / `unlink_cels`
+Links cels on the same layer so frames share pixel content, or unlinks them into independent copies. `link_cels` defaults to every frame when no selector is given.
+
+### `set_layer_new_cels_linked`
+When enabled, newly added frames on that layer create linked cels automatically.
+
+### `move_frame`
+Moves a frame from `from_frame` to `to_frame`.
+
+### `play_animation` / `stop_animation`
+Starts or stops Pixelorama timeline playback. `play_animation` accepts `forward` (default `true`).
+
 ### `switch_cel` / `copy_cel` / `clear_cel`
 Fine-grained control over individual or batched layer × frame cels (accepting integer index, stable ID, or layer name).
 
@@ -649,6 +736,46 @@ Selects the entire canvas area.
 
 ### `deselect`
 Clears the current selection.
+
+---
+
+### `get_selection`
+Returns whether a selection exists, its bounding box, selected pixel count, and whether the clipboard has copied pixels.
+
+---
+
+### `fill_selection`
+Fills every selected pixel on a cel with a color. Records one undo action.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `color` | string | — | Hex fill color |
+| `blend` | boolean | `false` | Alpha-blend over existing pixels |
+| `layer` / `frame` | — | — | Optional cel target |
+
+---
+
+### `erase_selection`
+Makes every selected pixel transparent on a cel.
+
+---
+
+### `copy_selection` / `paste_selection`
+Copies selected pixels (or the whole cel if nothing is selected) into the bridge clipboard, then pastes them onto a cel. `paste_selection` accepts optional `x`/`y` destination or `dx`/`dy` offset, plus `blend` (default `true`).
+
+---
+
+### `select_polygon` / `select_lasso`
+Selects a closed polygon or freehand lasso. `points` is `[{x,y}, ...]`. `mode` is `replace` (default), `add`, or `subtract`. Existing `select_rect` numeric `operation` values are unchanged.
+
+### `select_ellipse`
+Selects an ellipse inside `x`, `y`, `width`, `height`. Same `mode` values as polygon select.
+
+### `get_selection_bounds`
+Alias of `get_selection`. Returns `has_selection`, `x`, `y`, `width`, `height`, and `pixel_count`.
+
+### `expand_selection` / `contract_selection`
+Grows or shrinks the current selection. `width` defaults to `1`. `brush` defaults to `1` (circle); `0` is diamond and `2` is square.
 
 ---
 
@@ -825,6 +952,83 @@ Exports the canvas as a tileset PNG and generates an accompanying JSON metadata 
 | `export_path` | string | — | Output file path for PNG |
 | `tile_size` | number | `16` | Size of tiles in pixels |
 | `generate_metadata` | boolean | `true` | Generate JSON metadata file |
+
+---
+
+### `create_tilemap_layer`
+Creates a Pixelorama `LayerTileMap` (layer type `TILEMAP = 3`) with a new tileset and returns a stable `layer_id`. Requires Pixelorama 1.1+. The tileset starts with empty tile `0`. Draw unique tiles in `draw_pixels` mode so Auto editing can collect them, then place them with `place_tile`.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `name` | string | `"Tilemap"` | Layer name |
+| `tile_size` | number \| `[w, h]` \| `{x, y}` | `16` | Tile size in pixels |
+| `shape` | string | `"rectangular"` | `"rectangular"`, `"isometric"`, or `"hexagonal"` |
+| `place_only` | boolean | `false` | If true, tiles can be placed but tile pixels cannot be edited. Permanent. |
+| `tileset_name` | string | layer name | Optional tileset name |
+| `tile_offset_axis` | string | `"horizontal"` | Hex/isometric axis: `"horizontal"` (pointy-top) or `"vertical"` (flat-top) |
+| `above_layer` | number \| string | top | Insert above this layer |
+
+---
+
+### `set_tilemap_mode`
+Switches Pixelorama between `draw_pixels` (edit tile artwork) and `draw_tiles` (stamp tiles onto the map). Autotiling requires `draw_tiles`.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `mode` | string | — | `"draw_pixels"` or `"draw_tiles"` |
+| `layer_id` | number \| string | active | Optional tilemap layer to validate |
+
+---
+
+### `place_tile`
+Places a tileset tile onto a tilemap cell. `x`/`y` are **tile coordinates**, not pixels. `tile_index` `0` is the empty tile. If autotiling is enabled, neighboring cells may change to matching transition tiles.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `layer_id` | number \| string | active | Target tilemap layer |
+| `x` | number | — | Tile column (0-based) |
+| `y` | number | — | Tile row (0-based) |
+| `tile_index` | number | `0` | Tileset index to place |
+| `rotation` | number | `0` | Clockwise rotation: `0`, `90`, `180`, or `270` |
+| `flip_h` | boolean | `false` | Flip horizontally after rotation |
+| `flip_v` | boolean | `false` | Flip vertically after rotation |
+| `frame` | number | active | Target frame |
+
+---
+
+### `set_autotiling_bits`
+Sets peering/connection bits on one tileset tile, matching Pixelorama's Tiles Property Painter. A `1` flag means that neighbor connects to the same terrain. Requires Pixelorama 1.2+.
+
+`bits` may be:
+- an 8-flag array `[E, SE, S, SW, W, NW, N, NE]`
+- a 16-flag array in Godot `CellNeighbor` order
+- a 16-bit neighbor bitmask (`bit 0` = right side)
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `layer_id` | number \| string | active | Tilemap layer whose tileset is edited |
+| `tile_index` | number | — | Tileset index to annotate |
+| `bits` | number \| array | — | 8 flags, 16 flags, or a bitmask |
+
+---
+
+### `enable_autotiling`
+Turns Pixelorama autotiling on or off for tile placement. Enabling it also switches the editor to `draw_tiles`. Requires Pixelorama 1.2+.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `layer_id` | number \| string | active | Tilemap layer to validate |
+| `enabled` | boolean | — | `true` to autotile while placing |
+
+---
+
+### `get_tilemap_info`
+Returns tile size, shape, current mode, autotiling state, place-only flag, tileset tile count, and occupied cell count.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `layer_id` | number \| string | active tilemap | Target tilemap layer |
+| `frame` | number | active | Frame to inspect |
 
 ---
 
@@ -1229,5 +1433,115 @@ Scan and remove 1px orphan noise pixels.
 
 ### `remap_to_palette`
 Quantize and snap canvas pixels to the nearest colors in a target palette.
+
+---
+
+### `enable_indexed_mode`
+Alias of `set_color_mode({mode:"indexed"})`.
+
+### `set_indexed_palette`
+Enables indexed mode and activates a palette by `name`. If the palette is missing and `colors` is provided, the palette is created. `remap: true` snaps existing pixels.
+
+### `get_indexed_info`
+Returns `is_indexed`, active `palette_name`, and `color_count`.
+
+---
+
+## 18. 3D Layers
+
+Requires Pixelorama 1.2+. Objects are layer-scoped and shared across frames. After edits the plugin seeks the layer `AnimationPlayer` per frame and copies the shared viewport into each `Cel3D` before the command returns. `list_3d_objects` omits `Root3D`.
+
+### `add_3d_layer`
+Creates a 3D layer. Equivalent to `add_layer` with `type: 2`.
+
+### `add_3d_object`
+Adds a primitive (`box|sphere|capsule|cylinder|prism|torus|plane|text`) to a 3D layer. Optional `position`, `rotation` (degrees), `scale`, and `name`. Returns `object_id`.
+
+### `import_gltf` / `import_obj`
+Imports a `.gltf`/`.glb` scene or `.obj` mesh onto an existing 3D layer. Paths go through `path_guard`.
+
+### `set_3d_transform`
+Sets `position`, `rotation` (Euler degrees), `scale`, or a 9-float `basis`. The change is keyed on the current frame.
+
+### `set_3d_material`
+Sets `albedo_color`, optional `texture_path`, `metallic`, `roughness`, `emission`, and `emission_energy`.
+
+### `animate_3d_property`
+Keys a property such as `position`, `rotation`, `scale`, or `mesh:material:albedo_color` at a frame. `interpolation`: `linear|constant|cubic`.
+
+### `list_3d_objects`
+Lists `object_id`, name, type, transform, and parent path. `Root3D` is omitted. The default directional light is marked `default: true`.
+
+### `get_3d_object` / `remove_3d_object`
+Inspect one object, or remove it. `Root3D` and the layer camera cannot be removed.
+
+### `add_3d_light`
+Adds `dir_light`, `spot_light`, or `omni_light`. Optional `color`, `energy`, and transform.
+
+### `get_3d_camera` / `set_3d_camera`
+Read or set camera `position`, `rotation` (degrees), and `fov`.
+
+### `bake_3d_frame`
+Copies the 3D cel render for a frame onto `target_layer` (pixel layer).
+
+### `draw_on_3d`
+Albedo paint: `object_id` plus `u`/`v` (0-1) or texture `x`/`y` and `color`. Optional `size` brush. UV `v` is flipped so 0 is the top of the texture. Undoable.
+
+---
+
+## 19. Audio Layers
+
+Audio layers work on Pixelorama 1.1+. Only `.mp3` and `.wav`. Invisible layers do not play.
+
+### `add_audio_layer`
+Creates an audio layer from `audio_path`. Optional `name` and `start_frame`.
+
+### `set_audio_start_frame`
+Sets `playback_frame` with undo.
+
+### `get_audio_info`
+Returns path/type, duration, start frame, and visibility. The original import path is stored on the layer.
+
+### `replace_audio`
+Replaces the stream on an existing audio layer. Path goes through `path_guard`.
+
+### `set_audio_visible`
+Shows or hides an audio layer. Hidden audio layers do not play.
+
+---
+
+## 20. Layer FX & Keyframes
+
+These tools edit Pixelorama's non-destructive `LayerEffect` stack. Destructive bakers such as `apply_outline` and `apply_drop_shadow` remain available.
+
+### `list_layer_effects` / `add_layer_effect` / `remove_layer_effect` / `set_layer_effect_parameter` / `reorder_layer_effects`
+CRUD for layer effects. Friendly `effect_type` values include `outline`, `drop_shadow`, `gradient_map`, `color_curves`, `offset`, `adjust_hsv`, and `index_map`. `add_layer_effect` seeds shader default params immediately. Optional `shader_path` must be a guarded `.gdshader` / `.gdshaderinc` file.
+
+### `list_custom_effects`
+Lists built-in shaders and user `.gdshader` / `.gdshaderinc` files, including Pixelorama's `user://shaders` directory.
+
+### `set_layer_effects_enabled`
+Enables or disables the whole effect stack on a layer.
+
+### `apply_layer_effect`
+Bakes one effect onto pixel cels, then removes that effect from the stack.
+
+### `add_keyframe` / `remove_keyframe` / `list_keyframes` / `set_keyframe_interpolation`
+Keyframe opacity or effect params. Property paths: `"opacity"` or `"effect:<index>:<param>"`. If opacity keys exist, animate with `add_keyframe` rather than `set_layer_opacity`.
+
+---
+
+## 21. Compact Cels, Indexed Mode & Polish
+
+### `draw_brush_stroke`
+Stamps a circular brush along `points` with `size` and `hardness`. `pixels_drawn` counts unique pixels.
+
+### `move_selection` / `border_selection`
+Translate the selection mask, or replace it with a border of `width`/`brush`.
+
+### Guides
+`add_guide`, `get_guides`, and `clear_guides` were already available.
+
+Wrong-layer-type errors now name the actual layer type, for example: `Layer 'Body' [2] is a Pixel layer; tilemap tools requires a TileMap layer`.
 
 

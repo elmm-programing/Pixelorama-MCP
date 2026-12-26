@@ -931,4 +931,34 @@ export function registerDrawingTools(server: McpServer): void {
       return { content: [{ type: "text" as const, text: `❌ ${result.error}` }] };
     }
   );
+
+  server.tool(
+    "draw_brush_stroke",
+    "Stamp a circular brush along a polyline. size is the diameter in pixels; hardness 1 is a hard disk, lower values add linear alpha falloff. This is a simplified brush, not Pixelorama's full brush engine.",
+    {
+      points: safePointsArray(1).describe("Stroke points as [{x, y}, ...]"),
+      color: z.string().describe("Brush color as hex"),
+      size: coerceInt(1, 128).default(3).describe("Brush diameter in pixels"),
+      hardness: coerceFloat(0, 1).default(1).describe("1 = hard edge, lower = softer falloff"),
+      blend: coerceBool().default(true).describe("Alpha-blend the stroke"),
+      alpha: coerceFloat().optional().describe("Optional alpha 0-1 or 0-255"),
+      layer: layerHandleSchema,
+      frame: coerceInt().optional(),
+    },
+    async ({ points, color, size, hardness, blend, alpha, layer, frame }) => {
+      const params: Record<string, unknown> = { points, color, size, hardness, blend };
+      if (alpha !== undefined) params.alpha = alpha;
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      const result = await sendCommand("draw_brush_stroke", params);
+      return {
+        content: [{
+          type: "text" as const,
+          text: result.success
+            ? `✅ Brush stroke (${result.data?.pixels_drawn} px, size ${size})`
+            : `❌ ${result.error}`,
+        }],
+      };
+    }
+  );
 }
