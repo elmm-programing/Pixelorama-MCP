@@ -32,6 +32,10 @@ func _init():
 		["compositor.gd", "compositor.gd"],
 		["qa_engine.gd", "qa_engine.gd"],
 		["command_handler.gd", "command_handler.gd"],
+		["handlers_selection.gd", "handlers_selection.gd"],
+		["handlers_audio.gd", "handlers_audio.gd"],
+		["handlers_fx.gd", "handlers_fx.gd"],
+		["handlers_3d.gd", "handlers_3d.gd"],
 	]
 	for pair in required:
 		if not _add_checked(packer, prefix + pair[0], plugin_dir + pair[1]):

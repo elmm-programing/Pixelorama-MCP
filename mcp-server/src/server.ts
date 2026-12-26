@@ -19,11 +19,14 @@ import { registerProceduralTools } from "./tools/procedural.js";
 import { registerTilemapTools } from "./tools/tilemap.js";
 import { registerGodotExportTools } from "./tools/godot_export.js";
 import { registerBatchTools } from "./tools/batch.js";
+import { registerObjects3dTools } from "./tools/objects3d.js";
+import { registerAudioTools } from "./tools/audio.js";
+import { registerEffectTools } from "./tools/effects.js";
 
 export function createServer(): McpServer {
   const server = new McpServer({
     name: "pix-mcp",
-    version: "0.3.0",
+    version: "0.7.0",
   });
 
   // Register all tool groups
@@ -38,6 +41,9 @@ export function createServer(): McpServer {
   registerImporterTools(server);
   registerProceduralTools(server);
   registerTilemapTools(server);
+  registerObjects3dTools(server);
+  registerAudioTools(server);
+  registerEffectTools(server);
   registerGodotExportTools(server);
   registerBatchTools(server);
 

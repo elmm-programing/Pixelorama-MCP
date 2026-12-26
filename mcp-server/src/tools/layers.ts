@@ -402,4 +402,28 @@ export function registerLayerTools(server: McpServer): void {
       };
     }
   );
+
+  server.tool(
+    "set_layer_new_cels_linked",
+    "When enabled, newly created frames on this layer automatically link their cels so animation frames share pixel content.",
+    {
+      linked: coerceBool().default(true).describe("If true, new cels on this layer are created linked"),
+      layer: layerHandleSchema,
+    },
+    async ({ linked, layer }) => {
+      const params: Record<string, unknown> = { linked };
+      if (layer !== undefined) params.layer = layer;
+      const result = await sendCommand("set_layer_new_cels_linked", params);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Layer [${result.data?.layer}] new_cels_linked=${linked}`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
 }

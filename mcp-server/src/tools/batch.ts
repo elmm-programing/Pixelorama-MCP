@@ -11,7 +11,16 @@ import { z } from "zod";
 import * as nodePath from "path";
 import { sendCommand } from "../bridge/pixelorama_client.js";
 import { coerceBool, safeJsonArray, MAX_FLAT_PIXEL_ELEMENTS } from "../utils/schema_helpers.js";
-import { resolveSafeDirectory, resolveSafeOutputFile, sanitizeAssetName } from "../utils/path_guard.js";
+import {
+  resolveSafeDirectory,
+  resolveSafeOutputFile,
+  resolveSafeInputFile,
+  sanitizeAssetName,
+  AUDIO_INPUT_EXTENSIONS,
+  RASTER_INPUT_EXTENSIONS,
+  TEXTURE_INPUT_EXTENSIONS,
+  SHADER_INPUT_EXTENSIONS,
+} from "../utils/path_guard.js";
 
 const MAX_BATCH_OPS = 200;
 
@@ -30,6 +39,14 @@ const ALLOWED_IN_EDITOR_TOOLS = new Set<string>([
   "set_tile_mode",
   "set_symmetry_guide",
   "set_onion_skinning",
+  "crop_to_selection",
+  "flip_canvas",
+  "rotate_canvas",
+  "set_grid",
+  "add_guide",
+  "get_guides",
+  "clear_guides",
+  "set_color_mode",
   // Drawing & procedural
   "undo",
   "redo",
@@ -94,6 +111,13 @@ const ALLOWED_IN_EDITOR_TOOLS = new Set<string>([
   "set_layer_visibility",
   "set_layer_name",
   "reorder_layers",
+  "set_layer_new_cels_linked",
+  "create_tilemap_layer",
+  "set_tilemap_mode",
+  "place_tile",
+  "set_autotiling_bits",
+  "enable_autotiling",
+  "get_tilemap_info",
   // Frames, cels & tags
   "add_frame",
   "delete_frame",
@@ -111,6 +135,14 @@ const ALLOWED_IN_EDITOR_TOOLS = new Set<string>([
   "switch_cel",
   "copy_cel",
   "clear_cel",
+  "get_cel",
+  "set_cel_opacity",
+  "set_cel_z_index",
+  "link_cels",
+  "unlink_cels",
+  "move_frame",
+  "play_animation",
+  "stop_animation",
   // Selection
   "select_rect",
   "select_by_color",
@@ -118,6 +150,62 @@ const ALLOWED_IN_EDITOR_TOOLS = new Set<string>([
   "transform_selection",
   "select_all",
   "deselect",
+  "get_selection",
+  "fill_selection",
+  "erase_selection",
+  "copy_selection",
+  "paste_selection",
+  "select_polygon",
+  "select_ellipse",
+  "select_lasso",
+  "get_selection_bounds",
+  "expand_selection",
+  "contract_selection",
+  "move_selection",
+  "border_selection",
+  "get_cel_offset",
+  "set_cel_offset",
+  "get_cel_image_size",
+  "enable_indexed_mode",
+  "set_indexed_palette",
+  "get_indexed_info",
+  "add_audio_layer",
+  "set_audio_start_frame",
+  "get_audio_info",
+  "replace_audio",
+  "set_audio_visible",
+  "list_layer_effects",
+  "add_layer_effect",
+  "remove_layer_effect",
+  "set_layer_effect_parameter",
+  "reorder_layer_effects",
+  "list_custom_effects",
+  "set_layer_effects_enabled",
+  "apply_layer_effect",
+  "add_keyframe",
+  "remove_keyframe",
+  "list_keyframes",
+  "set_keyframe_interpolation",
+  "add_3d_layer",
+  "add_3d_object",
+  "import_gltf",
+  "import_obj",
+  "set_3d_transform",
+  "set_3d_material",
+  "animate_3d_property",
+  "list_3d_objects",
+  "draw_on_3d",
+  "get_3d_object",
+  "remove_3d_object",
+  "add_3d_light",
+  "get_3d_camera",
+  "set_3d_camera",
+  "bake_3d_frame",
+  "set_reference_image",
+  "list_reference_images",
+  "update_reference_image",
+  "remove_reference_image",
+  "draw_brush_stroke",
 ]);
 
 const GUARDED_FILE_OUTPUT_TOOLS = new Set<string>([
@@ -213,6 +301,40 @@ function sanitizeBatchOperation(
       resolveSafeOutputFile(nodePath.join(safeDir, `${safeBase}.png`), [".png"], `operations[${index}].params.base_name`);
       resolveSafeOutputFile(nodePath.join(safeDir, `${safeBase}.json`), [".json"], `operations[${index}].params.base_name`);
       params.base_name = safeBase;
+    }
+  } else if (tool === "add_audio_layer" || tool === "replace_audio") {
+    const p = assertOptionalString(index, tool, "audio_path", params.audio_path);
+    if (p === "") {
+      throw new Error(`operations[${index}] (${tool}): Missing required 'audio_path'.`);
+    }
+    params.audio_path = resolveSafeInputFile(p, AUDIO_INPUT_EXTENSIONS, undefined, `operations[${index}].params.audio_path`);
+  } else if (tool === "import_gltf") {
+    const p = assertOptionalString(index, tool, "path", params.path);
+    if (p === "") {
+      throw new Error(`operations[${index}] (import_gltf): Missing required 'path'.`);
+    }
+    params.path = resolveSafeInputFile(p, [".gltf", ".glb"], undefined, `operations[${index}].params.path`);
+  } else if (tool === "import_obj") {
+    const p = assertOptionalString(index, tool, "path", params.path);
+    if (p === "") {
+      throw new Error(`operations[${index}] (import_obj): Missing required 'path'.`);
+    }
+    params.path = resolveSafeInputFile(p, [".obj"], undefined, `operations[${index}].params.path`);
+  } else if (tool === "set_reference_image") {
+    const p = assertOptionalString(index, tool, "path", params.path);
+    if (p === "") {
+      throw new Error(`operations[${index}] (set_reference_image): Missing required 'path'.`);
+    }
+    params.path = resolveSafeInputFile(p, RASTER_INPUT_EXTENSIONS, undefined, `operations[${index}].params.path`);
+  } else if (tool === "add_layer_effect" && params.shader_path !== undefined) {
+    const p = assertOptionalString(index, tool, "shader_path", params.shader_path);
+    if (p !== "") {
+      params.shader_path = resolveSafeInputFile(p, SHADER_INPUT_EXTENSIONS, undefined, `operations[${index}].params.shader_path`);
+    }
+  } else if (tool === "set_3d_material" && params.texture_path !== undefined) {
+    const p = assertOptionalString(index, tool, "texture_path", params.texture_path);
+    if (p !== "") {
+      params.texture_path = resolveSafeInputFile(p, TEXTURE_INPUT_EXTENSIONS, undefined, `operations[${index}].params.texture_path`);
     }
   } else if (tool === "export_animation") {
     const mode = params.mode === undefined ? "frames" : assertOptionalString(index, tool, "mode", params.mode);

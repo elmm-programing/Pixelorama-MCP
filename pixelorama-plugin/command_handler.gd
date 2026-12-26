@@ -10,8 +10,20 @@ extends RefCounted
 
 const PixCompositor = preload("compositor.gd")
 const QAEngine = preload("qa_engine.gd")
+const HandlersSelection = preload("handlers_selection.gd")
+const HandlersAudio = preload("handlers_audio.gd")
+const HandlersFx = preload("handlers_fx.gd")
+const Handlers3D = preload("handlers_3d.gd")
 
 var _api: Node = null
+var _handlers_selection: RefCounted = null
+var _handlers_audio: RefCounted = null
+var _handlers_fx: RefCounted = null
+var _handlers_3d: RefCounted = null
+
+## In-memory clipboard for copy_selection / paste_selection.
+var _sel_clipboard_image: Image = null
+var _sel_clipboard_origin: Vector2i = Vector2i.ZERO
 
 const LOG_TAG: String = "[pix-MCP] "
 
@@ -21,6 +33,14 @@ var _tool_registry: Dictionary = {}
 
 func initialize(api: Node) -> void:
 	_api = api
+	_handlers_selection = HandlersSelection.new()
+	_handlers_selection.setup(self)
+	_handlers_audio = HandlersAudio.new()
+	_handlers_audio.setup(self)
+	_handlers_fx = HandlersFx.new()
+	_handlers_fx.setup(self)
+	_handlers_3d = Handlers3D.new()
+	_handlers_3d.setup(self)
 	_register_tools()
 
 
@@ -43,14 +63,89 @@ func _register_tools() -> void:
 	_tool_registry["get_canvas_image_base64"] = Callable(self, "_cmd_get_canvas_image_base64")
 	_tool_registry["fit_viewport"] = Callable(self, "_cmd_fit_viewport")
 	_tool_registry["crop_to_content"] = Callable(self, "_cmd_crop_to_content")
+	_tool_registry["crop_to_selection"] = Callable(self, "_cmd_crop_to_selection")
 	_tool_registry["scale_canvas"] = Callable(self, "_cmd_scale_canvas")
 	_tool_registry["resize_canvas"] = Callable(self, "_cmd_resize_canvas")
+	_tool_registry["flip_canvas"] = Callable(self, "_cmd_flip_canvas")
+	_tool_registry["rotate_canvas"] = Callable(self, "_cmd_rotate_canvas")
 	_tool_registry["set_tile_mode"] = Callable(self, "_cmd_set_tile_mode")
 	_tool_registry["set_symmetry_guide"] = Callable(self, "_cmd_set_symmetry_guide")
 	_tool_registry["set_onion_skinning"] = Callable(self, "_cmd_set_onion_skinning")
+	_tool_registry["set_grid"] = Callable(self, "_cmd_set_grid")
+	_tool_registry["add_guide"] = Callable(self, "_cmd_add_guide")
+	_tool_registry["get_guides"] = Callable(self, "_cmd_get_guides")
+	_tool_registry["clear_guides"] = Callable(self, "_cmd_clear_guides")
+	_tool_registry["set_color_mode"] = Callable(self, "_cmd_set_color_mode")
 	_tool_registry["import_image"] = Callable(self, "_cmd_import_image")
 	_tool_registry["export_godot_spriteframes_atlas"] = Callable(self, "_cmd_export_godot_spriteframes_atlas")
 	_tool_registry["export_tileset_sheet"] = Callable(self, "_cmd_export_tileset_sheet")
+	_tool_registry["create_tilemap_layer"] = Callable(self, "_cmd_create_tilemap_layer")
+	_tool_registry["set_tilemap_mode"] = Callable(self, "_cmd_set_tilemap_mode")
+	_tool_registry["place_tile"] = Callable(self, "_cmd_place_tile")
+	_tool_registry["set_autotiling_bits"] = Callable(self, "_cmd_set_autotiling_bits")
+	_tool_registry["enable_autotiling"] = Callable(self, "_cmd_enable_autotiling")
+	_tool_registry["get_tilemap_info"] = Callable(self, "_cmd_get_tilemap_info")
+
+	# Advanced selections, compact cels, indexed helpers
+	_tool_registry["select_polygon"] = Callable(_handlers_selection, "cmd_select_polygon")
+	_tool_registry["select_ellipse"] = Callable(_handlers_selection, "cmd_select_ellipse")
+	_tool_registry["select_lasso"] = Callable(_handlers_selection, "cmd_select_lasso")
+	_tool_registry["get_selection_bounds"] = Callable(self, "_cmd_get_selection")
+	_tool_registry["expand_selection"] = Callable(_handlers_selection, "cmd_expand_selection")
+	_tool_registry["contract_selection"] = Callable(_handlers_selection, "cmd_contract_selection")
+	_tool_registry["move_selection"] = Callable(_handlers_selection, "cmd_move_selection")
+	_tool_registry["border_selection"] = Callable(_handlers_selection, "cmd_border_selection")
+	_tool_registry["get_cel_offset"] = Callable(_handlers_selection, "cmd_get_cel_offset")
+	_tool_registry["set_cel_offset"] = Callable(_handlers_selection, "cmd_set_cel_offset")
+	_tool_registry["get_cel_image_size"] = Callable(_handlers_selection, "cmd_get_cel_image_size")
+	_tool_registry["enable_indexed_mode"] = Callable(_handlers_selection, "cmd_enable_indexed_mode")
+	_tool_registry["set_indexed_palette"] = Callable(_handlers_selection, "cmd_set_indexed_palette")
+	_tool_registry["get_indexed_info"] = Callable(_handlers_selection, "cmd_get_indexed_info")
+
+	# Audio layers
+	_tool_registry["add_audio_layer"] = Callable(_handlers_audio, "cmd_add_audio_layer")
+	_tool_registry["set_audio_start_frame"] = Callable(_handlers_audio, "cmd_set_audio_start_frame")
+	_tool_registry["get_audio_info"] = Callable(_handlers_audio, "cmd_get_audio_info")
+	_tool_registry["replace_audio"] = Callable(_handlers_audio, "cmd_replace_audio")
+	_tool_registry["set_audio_visible"] = Callable(_handlers_audio, "cmd_set_audio_visible")
+
+	# Layer FX + keyframes
+	_tool_registry["list_layer_effects"] = Callable(_handlers_fx, "cmd_list_layer_effects")
+	_tool_registry["add_layer_effect"] = Callable(_handlers_fx, "cmd_add_layer_effect")
+	_tool_registry["remove_layer_effect"] = Callable(_handlers_fx, "cmd_remove_layer_effect")
+	_tool_registry["set_layer_effect_parameter"] = Callable(_handlers_fx, "cmd_set_layer_effect_parameter")
+	_tool_registry["reorder_layer_effects"] = Callable(_handlers_fx, "cmd_reorder_layer_effects")
+	_tool_registry["list_custom_effects"] = Callable(_handlers_fx, "cmd_list_custom_effects")
+	_tool_registry["set_layer_effects_enabled"] = Callable(_handlers_fx, "cmd_set_layer_effects_enabled")
+	_tool_registry["apply_layer_effect"] = Callable(_handlers_fx, "cmd_apply_layer_effect")
+	_tool_registry["add_keyframe"] = Callable(_handlers_fx, "cmd_add_keyframe")
+	_tool_registry["remove_keyframe"] = Callable(_handlers_fx, "cmd_remove_keyframe")
+	_tool_registry["list_keyframes"] = Callable(_handlers_fx, "cmd_list_keyframes")
+	_tool_registry["set_keyframe_interpolation"] = Callable(_handlers_fx, "cmd_set_keyframe_interpolation")
+
+	# 3D layers
+	_tool_registry["add_3d_layer"] = Callable(_handlers_3d, "cmd_add_3d_layer")
+	_tool_registry["add_3d_object"] = Callable(_handlers_3d, "cmd_add_3d_object")
+	_tool_registry["import_gltf"] = Callable(_handlers_3d, "cmd_import_gltf")
+	_tool_registry["import_obj"] = Callable(_handlers_3d, "cmd_import_obj")
+	_tool_registry["set_3d_transform"] = Callable(_handlers_3d, "cmd_set_3d_transform")
+	_tool_registry["set_3d_material"] = Callable(_handlers_3d, "cmd_set_3d_material")
+	_tool_registry["animate_3d_property"] = Callable(_handlers_3d, "cmd_animate_3d_property")
+	_tool_registry["list_3d_objects"] = Callable(_handlers_3d, "cmd_list_3d_objects")
+	_tool_registry["draw_on_3d"] = Callable(_handlers_3d, "cmd_draw_on_3d")
+	_tool_registry["get_3d_object"] = Callable(_handlers_3d, "cmd_get_3d_object")
+	_tool_registry["remove_3d_object"] = Callable(_handlers_3d, "cmd_remove_3d_object")
+	_tool_registry["add_3d_light"] = Callable(_handlers_3d, "cmd_add_3d_light")
+	_tool_registry["get_3d_camera"] = Callable(_handlers_3d, "cmd_get_3d_camera")
+	_tool_registry["set_3d_camera"] = Callable(_handlers_3d, "cmd_set_3d_camera")
+	_tool_registry["bake_3d_frame"] = Callable(_handlers_3d, "cmd_bake_3d_frame")
+
+	# Polish
+	_tool_registry["set_reference_image"] = Callable(self, "_cmd_set_reference_image")
+	_tool_registry["list_reference_images"] = Callable(self, "_cmd_list_reference_images")
+	_tool_registry["update_reference_image"] = Callable(self, "_cmd_update_reference_image")
+	_tool_registry["remove_reference_image"] = Callable(self, "_cmd_remove_reference_image")
+	_tool_registry["draw_brush_stroke"] = Callable(self, "_cmd_draw_brush_stroke")
 
 	# Drawing & Painting & History
 	_tool_registry["undo"] = Callable(self, "_cmd_undo")
@@ -118,6 +213,7 @@ func _register_tools() -> void:
 	_tool_registry["set_layer_parent"] = Callable(self, "_cmd_set_layer_parent")
 	_tool_registry["set_layer_visibility"] = Callable(self, "_cmd_set_layer_visibility")
 	_tool_registry["set_layer_name"] = Callable(self, "_cmd_set_layer_name")
+	_tool_registry["set_layer_new_cels_linked"] = Callable(self, "_cmd_set_layer_new_cels_linked")
 	_tool_registry["reorder_layers"] = Callable(self, "_cmd_reorder_layers")
 
 	# Frames & Animation Tags
@@ -137,6 +233,14 @@ func _register_tools() -> void:
 	_tool_registry["switch_cel"] = Callable(self, "_cmd_switch_cel")
 	_tool_registry["copy_cel"] = Callable(self, "_cmd_copy_cel")
 	_tool_registry["clear_cel"] = Callable(self, "_cmd_clear_cel")
+	_tool_registry["get_cel"] = Callable(self, "_cmd_get_cel")
+	_tool_registry["set_cel_opacity"] = Callable(self, "_cmd_set_cel_opacity")
+	_tool_registry["set_cel_z_index"] = Callable(self, "_cmd_set_cel_z_index")
+	_tool_registry["link_cels"] = Callable(self, "_cmd_link_cels")
+	_tool_registry["unlink_cels"] = Callable(self, "_cmd_unlink_cels")
+	_tool_registry["move_frame"] = Callable(self, "_cmd_move_frame")
+	_tool_registry["play_animation"] = Callable(self, "_cmd_play_animation")
+	_tool_registry["stop_animation"] = Callable(self, "_cmd_stop_animation")
 	_tool_registry["export_animation"] = Callable(self, "_cmd_export_animation")
 
 	# Selection
@@ -146,6 +250,11 @@ func _register_tools() -> void:
 	_tool_registry["transform_selection"] = Callable(self, "_cmd_transform_selection")
 	_tool_registry["select_all"] = Callable(self, "_cmd_select_all")
 	_tool_registry["deselect"] = Callable(self, "_cmd_deselect")
+	_tool_registry["get_selection"] = Callable(self, "_cmd_get_selection")
+	_tool_registry["fill_selection"] = Callable(self, "_cmd_fill_selection")
+	_tool_registry["erase_selection"] = Callable(self, "_cmd_erase_selection")
+	_tool_registry["copy_selection"] = Callable(self, "_cmd_copy_selection")
+	_tool_registry["paste_selection"] = Callable(self, "_cmd_paste_selection")
 	_tool_registry["validate_sprite"] = Callable(self, "_cmd_validate_sprite")
 	_tool_registry["get_history"] = Callable(self, "_cmd_get_history")
 
@@ -234,6 +343,197 @@ func _resolve_layer_index(params: Dictionary, project = null) -> int:
 			return int(val)
 
 	return project.current_layer
+
+
+func _layer_type_id(layer) -> int:
+	if layer == null:
+		return -1
+	if layer.has_method("get_layer_type"):
+		return int(layer.get_layer_type())
+	if "type" in layer:
+		return int(layer.type)
+	return 0
+
+
+func _layer_type_name(layer) -> String:
+	match _layer_type_id(layer):
+		0:
+			return "Pixel"
+		1:
+			return "Group"
+		2:
+			return "3D"
+		3:
+			return "TileMap"
+		4:
+			return "Audio"
+		_:
+			return "Unknown"
+
+
+func _require_layer_type(project, layer_idx: int, expected, tool_name: String = "") -> String:
+	if project == null or layer_idx < 0 or layer_idx >= project.layers.size():
+		return "Layer not found"
+	var layer = project.layers[layer_idx]
+	var actual := _layer_type_id(layer)
+	var allowed: Array = []
+	if expected is Array:
+		allowed = expected
+	else:
+		allowed = [int(expected)]
+	if actual in allowed:
+		return ""
+	var expected_names: Array[String] = []
+	for t in allowed:
+		match int(t):
+			0:
+				expected_names.append("Pixel")
+			1:
+				expected_names.append("Group")
+			2:
+				expected_names.append("3D")
+			3:
+				expected_names.append("TileMap")
+			4:
+				expected_names.append("Audio")
+			_:
+				expected_names.append(str(t))
+	var verb := tool_name if tool_name != "" else "This tool"
+	return "Layer '%s' [%d] is a %s layer; %s requires a %s layer" % [
+		str(layer.name), layer_idx, _layer_type_name(layer), verb, " or ".join(expected_names)
+	]
+
+
+func _parse_vector3(value, default_value: Vector3 = Vector3.ZERO) -> Vector3:
+	if value == null:
+		return default_value
+	if value is Vector3:
+		return value
+	if value is Array and value.size() >= 3:
+		return Vector3(float(value[0]), float(value[1]), float(value[2]))
+	if value is Dictionary:
+		return Vector3(float(value.get("x", 0.0)), float(value.get("y", 0.0)), float(value.get("z", 0.0)))
+	return default_value
+
+
+func _parse_color_value(value, default_color: Color = Color.WHITE) -> Color:
+	if value is Color:
+		return value
+	if value is String and Color.html_is_valid(value):
+		return Color.html(value)
+	if value is Array and value.size() >= 3:
+		var a := float(value[3]) if value.size() >= 4 else 1.0
+		if a > 1.0:
+			a = a / 255.0
+		return Color(float(value[0]), float(value[1]), float(value[2]), a)
+	if value is Dictionary:
+		return Color(float(value.get("r", 1.0)), float(value.get("g", 1.0)), float(value.get("b", 1.0)), float(value.get("a", 1.0)))
+	return default_color
+
+
+func _copy_3d_viewport_to_cel(layer, cel) -> void:
+	if layer == null or cel == null:
+		return
+	if not ("viewport" in layer) or layer.viewport == null:
+		return
+	var viewport = layer.viewport
+	if "render_target_update_mode" in viewport:
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	RenderingServer.force_draw()
+	var tex = viewport.get_texture() if viewport.has_method("get_texture") else null
+	if tex == null:
+		return
+	var viewport_image: Image = tex.get_image()
+	if viewport_image == null:
+		return
+	if "image_texture" in cel and cel.image_texture != null and cel.image_texture.has_method("update"):
+		cel.image_texture.update(viewport_image)
+	elif "image_texture" in cel:
+		cel.image_texture = ImageTexture.create_from_image(viewport_image)
+	if cel.has_signal("texture_changed"):
+		cel.texture_changed.emit()
+
+
+func _refresh_3d_layer_cels(layer) -> void:
+	if layer == null:
+		return
+	var project = layer.project if "project" in layer else _api.project.current_project
+	if project == null:
+		return
+	var saved_frame: int = int(project.current_frame)
+	var layer_idx: int = int(layer.index) if "index" in layer else project.layers.find(layer)
+	var player = layer.animation_player if "animation_player" in layer else null
+	for f in range(project.frames.size()):
+		if player != null:
+			player.seek(float(f), true)
+		if layer_idx < 0 or layer_idx >= project.frames[f].cels.size():
+			continue
+		_copy_3d_viewport_to_cel(layer, project.frames[f].cels[layer_idx])
+	if player != null:
+		player.seek(float(saved_frame), true)
+	if saved_frame >= 0 and saved_frame < project.frames.size() and layer_idx >= 0 and layer_idx < project.frames[saved_frame].cels.size():
+		_copy_3d_viewport_to_cel(layer, project.frames[saved_frame].cels[layer_idx])
+	_refresh_canvas_full()
+
+
+func _get_or_create_object_id(node: Object) -> String:
+	if node == null:
+		return ""
+	if node.has_meta("mcp_object_id"):
+		return str(node.get_meta("mcp_object_id"))
+	var new_id := "obj_%s_%s" % [str(node.get_instance_id()), str(Time.get_ticks_msec())]
+	node.set_meta("mcp_object_id", new_id)
+	return new_id
+
+
+func _cache_3d_object(layer, node: Node) -> void:
+	if layer == null or node == null or not node.has_meta("mcp_object_id"):
+		return
+	var cache: Dictionary = {}
+	if layer.has_meta("mcp_object_cache"):
+		cache = layer.get_meta("mcp_object_cache")
+	cache[str(node.get_meta("mcp_object_id"))] = node
+	layer.set_meta("mcp_object_cache", cache)
+
+
+func _invalidate_3d_object_cache(layer, object_id: String = "") -> void:
+	if layer == null or not layer.has_meta("mcp_object_cache"):
+		return
+	if object_id.strip_edges() == "":
+		layer.remove_meta("mcp_object_cache")
+		return
+	var cache: Dictionary = layer.get_meta("mcp_object_cache")
+	cache.erase(object_id.strip_edges())
+	layer.set_meta("mcp_object_cache", cache)
+
+
+func _resolve_3d_object(layer, object_id: String) -> Node:
+	if layer == null or object_id.strip_edges() == "":
+		return null
+	var wanted := object_id.strip_edges()
+	if layer.has_meta("mcp_object_cache"):
+		var cache: Dictionary = layer.get_meta("mcp_object_cache")
+		if cache.has(wanted):
+			var cached = cache[wanted]
+			if cached != null and is_instance_valid(cached):
+				return cached
+	if "camera" in layer and layer.camera != null and layer.camera.has_meta("mcp_object_id") and str(layer.camera.get_meta("mcp_object_id")) == wanted:
+		return layer.camera
+	if not ("parent_node" in layer) or layer.parent_node == null:
+		return null
+	return _find_3d_object_by_id(layer.parent_node, wanted)
+
+
+func _find_3d_object_by_id(node: Node, object_id: String) -> Node:
+	if node == null:
+		return null
+	if node.has_meta("mcp_object_id") and str(node.get_meta("mcp_object_id")) == object_id:
+		return node
+	for child in node.get_children():
+		var found := _find_3d_object_by_id(child, object_id)
+		if found != null:
+			return found
+	return null
 
 
 func _get_active_cursor_info(project = null) -> Dictionary:
@@ -596,9 +896,21 @@ func _get_current_cel():
 	return _api.project.get_current_cel()
 
 
+func _cel_is_drawable(cel) -> bool:
+	## PixelCel and CelTileMap both store canvas pixels. CelTileMap.get_class_name()
+	## returns "CelTileMap", so a PixelCel-only check would reject tilemap layers.
+	if cel == null:
+		return false
+	if cel.has_method("get_class_name"):
+		var cn := str(cel.get_class_name())
+		if cn == "PixelCel" or cn == "CelTileMap":
+			return true
+	return cel.has_method("get_image") and (cel.has_method("set_index") or cel.has_method("update_tilemap"))
+
+
 func _get_current_image() -> Image:
 	var cel = _get_current_cel()
-	if cel == null or cel.get_class_name() != "PixelCel":
+	if not _cel_is_drawable(cel):
 		return null
 	return _cel_to_canvas_image(cel, _api.project.current_project)
 
@@ -708,7 +1020,7 @@ func _commit_compact_cel_content(image: Image, offset: Vector2i, action_name: St
 	if layer_idx < 0 or layer_idx >= project.layers.size():
 		return
 	var cel = project.frames[frame_idx].cels[layer_idx]
-	if cel == null or cel.get_class_name() != "PixelCel":
+	if cel == null or not _cel_is_drawable(cel):
 		return
 	if not cel.has_method("change_offset"):
 		_api.project.set_pixelcel_image(image, frame_idx, layer_idx)
@@ -768,6 +1080,9 @@ func _insert_layer_at(project, insert_idx: int, layer_name: String, type: int = 
 	elif type == 2:
 		script_path = "res://src/Classes/Layers/Layer3D.gd"
 		fallback_prefix = "3D Layer"
+	elif type == 4:
+		script_path = "res://src/Classes/Layers/AudioLayer.gd"
+		fallback_prefix = "Audio"
 
 	var layer_script = load(script_path)
 	if layer_script != null and project.has_method("add_layers"):
@@ -819,8 +1134,13 @@ func _get_target_cel_and_image(params: Dictionary, require_unlocked: bool = fals
 			return {"error": lock_err, "image": null, "frame": frame_idx, "layer": layer_idx}
 
 	var cel = project.frames[frame_idx].cels[layer_idx]
-	if cel == null or cel.get_class_name() != "PixelCel":
-		return {"error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [frame_idx, layer_idx], "image": null, "frame": frame_idx, "layer": layer_idx}
+	if not _cel_is_drawable(cel):
+		var layer = project.layers[layer_idx]
+		return {"error": "Layer '%s' [%d] is a %s layer; pixel drawing requires a Pixel or drawable TileMap layer" % [str(layer.name), layer_idx, _layer_type_name(layer)], "image": null, "frame": frame_idx, "layer": layer_idx}
+
+	if cel.has_method("get_class_name") and str(cel.get_class_name()) == "CelTileMap":
+		if "place_only_mode" in cel and bool(cel.place_only_mode):
+			return {"error": "Tilemap layer is in place-only mode. Use place_tile instead of pixel drawing.", "image": null, "frame": frame_idx, "layer": layer_idx}
 
 	return {"error": "", "image": _cel_to_canvas_image(cel, project), "frame": frame_idx, "layer": layer_idx, "cel": cel}
 
@@ -843,7 +1163,7 @@ func _commit_image_change(image: Image, action_name: String, frame_idx: int = -1
 		return
 
 	var cel = project.frames[frame_idx].cels[layer_idx]
-	if cel == null or cel.get_class_name() != "PixelCel":
+	if cel == null or not _cel_is_drawable(cel):
 		return
 
 	image.convert(project.get_image_format())
@@ -1712,7 +2032,7 @@ func _cmd_crop_to_content(_params: Dictionary) -> Dictionary:
 	# Calculate used_rect to verify content exists and return bounding box metadata
 	var used_rect := Rect2i()
 	for cel in project.get_all_pixel_cels():
-		if cel.get_class_name() == "PixelCel":
+		if _cel_is_drawable(cel):
 			var cel_used: Rect2i = cel.get_image().get_used_rect()
 			if cel_used.has_area():
 				cel_used.position += _get_cel_offset(cel)
@@ -1859,7 +2179,7 @@ func _cmd_scale_canvas(params: Dictionary) -> Dictionary:
 		var scale_y := float(new_h) / float(old_h)
 		for f in project.frames:
 			for cel in f.cels:
-				if cel.get_class_name() == "PixelCel":
+				if _cel_is_drawable(cel):
 					var img: Image = cel.get_image()
 					var scaled_size := Vector2i(
 						maxi(1, roundi(float(img.get_width()) * scale_x)),
@@ -2998,7 +3318,7 @@ func _cmd_apply_outline(params: Dictionary) -> Dictionary:
 			return {"success": false, "error": lock_err}
 	for fi in frame_indices:
 		var check_cel = project.frames[fi].cels[layer_idx]
-		if check_cel == null or check_cel.get_class_name() != "PixelCel":
+		if check_cel == null or not _cel_is_drawable(check_cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 	var target_out_layer := layer_idx
@@ -3011,7 +3331,7 @@ func _cmd_apply_outline(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 		var image: Image = _cel_to_canvas_image(cel, project)
@@ -3220,7 +3540,7 @@ func _cmd_apply_dithering(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 		var image: Image = _cel_to_canvas_image(cel, project)
@@ -3327,7 +3647,7 @@ func _cmd_mirror_layer(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 		var image: Image = _cel_to_canvas_image(cel, project)
 		var w := image.get_width()
@@ -3399,7 +3719,7 @@ func _cmd_transform_cel(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 		if not wrap_around and cel.has_method("copy_content") and cel.has_method("change_offset"):
@@ -3489,7 +3809,7 @@ func _cmd_align_cel(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 		var img: Image = _cel_to_canvas_image(cel, project)
@@ -3611,7 +3931,7 @@ func _cmd_rotate_cel(params: Dictionary) -> Dictionary:
 	var frame_indices: Array = frame_res.frames
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 		var image: Image = _cel_to_canvas_image(cel, project)
@@ -3865,7 +4185,7 @@ func _cmd_color_replace(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 		var image: Image = _cel_to_canvas_image(cel, project)
 		var w := image.get_width()
@@ -3926,7 +4246,7 @@ func _cmd_adjust_hsv(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 		var image: Image = _cel_to_canvas_image(cel, project)
 		var w := image.get_width()
@@ -4628,7 +4948,7 @@ func _cmd_duplicate_frame(params: Dictionary) -> Dictionary:
 	var src_pixels := 0
 	for l in range(project.layers.size()):
 		var sc = src_frame.cels[l]
-		if sc.get_class_name() == "PixelCel":
+		if _cel_is_drawable(sc):
 			var img: Image = sc.get_image()
 			if img:
 				var used := img.get_used_rect()
@@ -4829,7 +5149,7 @@ func _cmd_copy_cel(params: Dictionary) -> Dictionary:
 	var dst_frames: Array = dst_res.frames
 
 	var src_cel = project.frames[src_frame].cels[src_layer]
-	if src_cel.get_class_name() != "PixelCel":
+	if not _cel_is_drawable(src_cel):
 		return {"success": false, "error": "Source cel is not a PixelCel"}
 
 	# Deep-clone pixels from source once
@@ -4845,7 +5165,7 @@ func _cmd_copy_cel(params: Dictionary) -> Dictionary:
 	var copied_frames: Array[int] = []
 	for dst_f in dst_frames:
 		var dst_cel = project.frames[dst_f].cels[dst_layer]
-		if dst_cel.get_class_name() != "PixelCel":
+		if not _cel_is_drawable(dst_cel):
 			return {"success": false, "error": "Destination cel at [frame:%d, layer:%d] is not a PixelCel" % [dst_f, dst_layer]}
 		if dst_f == src_frame and dst_layer == src_layer:
 			continue
@@ -4901,7 +5221,7 @@ func _cmd_clear_cel(params: Dictionary) -> Dictionary:
 	var frame_indices: Array = frame_res.frames
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_index]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Target cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_index]}
 		var cleared_img := Image.create(int(project.size.x), int(project.size.y), false, Image.FORMAT_RGBA8)
 		_commit_image_change(cleared_img, "Clear Cel", fi, layer_index)
@@ -6044,7 +6364,7 @@ func _cmd_export_aseprite_json(params: Dictionary) -> Dictionary:
 		var slice_keys_by_hex := {}
 		for fi in range(total_frames):
 			var mcel = project.frames[fi].cels[ml_idx]
-			if mcel == null or mcel.get_class_name() != "PixelCel":
+			if mcel == null or not _cel_is_drawable(mcel):
 				continue
 			var mimg := _cel_to_canvas_image(mcel, project)
 			var bounds_by_hex := {}
@@ -6398,7 +6718,7 @@ func _cmd_export_tileset_sheet(params: Dictionary) -> Dictionary:
 		if cl_idx < 0 or cl_idx >= project.layers.size():
 			return {"success": false, "error": "collision_layer not found: %s" % str(params["collision_layer"])}
 		var ccel = project.frames[frame_idx].cels[cl_idx]
-		if ccel == null or ccel.get_class_name() != "PixelCel":
+		if ccel == null or not _cel_is_drawable(ccel):
 			return {"success": false, "error": "collision_layer '%s' is not a PixelLayer" % str(params["collision_layer"])}
 		col_img = _cel_to_canvas_image(ccel, project)
 		exclude_layers.append(cl_idx)
@@ -6630,7 +6950,7 @@ func _cmd_import_image(params: Dictionary) -> Dictionary:
 	if lock_err != "":
 		return {"success": false, "error": lock_err}
 	var cel = project.frames[frame_idx].cels[layer_idx]
-	if cel == null or cel.get_class_name() != "PixelCel":
+	if cel == null or not _cel_is_drawable(cel):
 		return {"success": false, "error": "Target cel is not a PixelCel"}
 
 	if resize_canvas_flag and (int(project.size.x) != work.get_width() or int(project.size.y) != work.get_height()):
@@ -6815,7 +7135,7 @@ func _cmd_tween_cel(params: Dictionary) -> Dictionary:
 		return {"success": true, "data": {"message": "src_frame equals dst_frame", "easing": easing}}
 
 	var src_cel = project.frames[src_frame].cels[layer_idx]
-	if src_cel.get_class_name() != "PixelCel":
+	if not _cel_is_drawable(src_cel):
 		return {"success": false, "error": "Source cel is not a PixelCel"}
 
 	var base_img: Image = src_cel.get_image()
@@ -7016,7 +7336,7 @@ func _cmd_duplicate_layer(params: Dictionary) -> Dictionary:
 
 	for f in range(project.frames.size()):
 		var src_cel = project.frames[f].cels[src_idx]
-		if src_cel.get_class_name() == "PixelCel":
+		if _cel_is_drawable(src_cel):
 			if src_cel.has_method("copy_content") and src_cel.has_method("change_offset"):
 				var source_content = src_cel.copy_content()
 				_commit_compact_cel_content(source_content[0], source_content[1], "Duplicate Layer Cel", f, new_layer_idx)
@@ -7094,7 +7414,7 @@ func _cmd_merge_layers(params: Dictionary) -> Dictionary:
 	for f in range(project.frames.size()):
 		var src_cel = project.frames[f].cels[src_idx]
 		var dst_cel = project.frames[f].cels[dst_idx]
-		if src_cel.get_class_name() == "PixelCel" and dst_cel.get_class_name() == "PixelCel":
+		if _cel_is_drawable(src_cel) and _cel_is_drawable(dst_cel):
 			var src_img: Image = src_cel.get_image()
 			var dst_img: Image = dst_cel.get_image()
 			if src_img.get_format() != Image.FORMAT_RGBA8:
@@ -7227,7 +7547,7 @@ func _cmd_apply_drop_shadow(params: Dictionary) -> Dictionary:
 			return {"success": false, "error": lock_err}
 	for fi in frame_indices:
 		var chk_cel = project.frames[fi].cels[layer_idx]
-		if chk_cel == null or chk_cel.get_class_name() != "PixelCel":
+		if chk_cel == null or not _cel_is_drawable(chk_cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 	var shadow_layer_idx: int = layer_idx
@@ -7242,7 +7562,7 @@ func _cmd_apply_drop_shadow(params: Dictionary) -> Dictionary:
 	var total_shadow_pixels := 0
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[src_layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, src_layer_idx]}
 		var img: Image = _cel_to_canvas_image(cel, project)
 		var w := img.get_width()
@@ -7337,7 +7657,7 @@ func _cmd_apply_glow(params: Dictionary) -> Dictionary:
 			return {"success": false, "error": lock_err}
 	for fi in frame_indices:
 		var chk_cel = project.frames[fi].cels[layer_idx]
-		if chk_cel == null or chk_cel.get_class_name() != "PixelCel":
+		if chk_cel == null or not _cel_is_drawable(chk_cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 	var glow_col := Color.html(glow_hex) if Color.html_is_valid(glow_hex) else Color(0.2, 0.6, 1.0, 1.0)
@@ -7362,7 +7682,7 @@ func _cmd_apply_glow(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 		var img: Image = _cel_to_canvas_image(cel, project)
 		var w := img.get_width()
@@ -8232,7 +8552,7 @@ func _cmd_clean_isolated_pixels(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 		var src: Image = _cel_to_canvas_image(cel, project)
@@ -8414,7 +8734,7 @@ func _cmd_remap_to_palette(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 		var img: Image = _cel_to_canvas_image(cel, project)
@@ -9031,7 +9351,7 @@ func _cmd_validate_sprite(params: Dictionary) -> Dictionary:
 			img = _composite_frame_layers(project, fi)
 		else:
 			var cel = project.frames[fi].cels[target_layer]
-			if cel == null or cel.get_class_name() != "PixelCel":
+			if cel == null or not _cel_is_drawable(cel):
 				return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, target_layer]}
 			img = _cel_to_canvas_image(cel, project)
 		if img == null:
@@ -9141,7 +9461,7 @@ func _cmd_get_layer_markers(params: Dictionary) -> Dictionary:
 
 	for fi in frame_indices:
 		var cel = project.frames[fi].cels[layer_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is not a PixelCel" % [fi, layer_idx]}
 
 		var img: Image = _cel_to_canvas_image(cel, project)
@@ -9251,7 +9571,7 @@ class ApiContext extends RefCounted:
 		if f_idx < 0 or f_idx >= _project.frames.size() or l_idx < 0 or l_idx >= _project.layers.size():
 			return Color.TRANSPARENT
 		var cel = _project.frames[f_idx].cels[l_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return Color.TRANSPARENT
 		if x < 0 or x >= int(_project.size.x) or y < 0 or y >= int(_project.size.y):
 			return Color.TRANSPARENT
@@ -9269,7 +9589,7 @@ class ApiContext extends RefCounted:
 		if f_idx < 0 or f_idx >= _project.frames.size() or l_idx < 0 or l_idx >= _project.layers.size():
 			return Image.create(w, h, false, Image.FORMAT_RGBA8) if fallback_empty else null
 		var cel = _project.frames[f_idx].cels[l_idx]
-		if cel == null or cel.get_class_name() != "PixelCel":
+		if cel == null or not _cel_is_drawable(cel):
 			return Image.create(w, h, false, Image.FORMAT_RGBA8) if fallback_empty else null
 		var img: Image = cel.get_image()
 		if img == null:
@@ -10013,4 +10333,1724 @@ func _cmd_eval_gdscript(params: Dictionary) -> Dictionary:
 	}
 
 
+# ==============================================================================
+# v0.4 high-value agent tools: selection ops, cels, canvas transforms, guides
+# ==============================================================================
+
+func _refresh_canvas_full() -> void:
+	var canvas = _api.general.get_canvas()
+	if canvas:
+		if "project_changed" in canvas:
+			canvas.project_changed = true
+		canvas.set("update_all_layers", true)
+		canvas.queue_redraw()
+
+
+func _selection_pixel_on(project, x: int, y: int) -> bool:
+	if project == null or not ("selection_map" in project) or project.selection_map == null:
+		return false
+	var map_size: Vector2i = project.selection_map.get_size()
+	if x < 0 or y < 0 or x >= map_size.x or y >= map_size.y:
+		return false
+	return project.selection_map.get_pixel(x, y).a > 0.1
+
+
+func _selection_bounds(project) -> Dictionary:
+	var w := int(project.size.x)
+	var h := int(project.size.y)
+	var min_x := w
+	var min_y := h
+	var max_x := -1
+	var max_y := -1
+	var count := 0
+	var flagged: bool = ("has_selection" in project) and bool(project.has_selection)
+	if not flagged:
+		if project.has_method("selection_map_changed"):
+			project.selection_map_changed()
+		flagged = ("has_selection" in project) and bool(project.has_selection)
+	if not flagged and (not ("selection_map" in project) or project.selection_map == null):
+		return {"has_selection": false, "pixel_count": 0, "x": 0, "y": 0, "width": 0, "height": 0}
+	for y in range(h):
+		for x in range(w):
+			if _selection_pixel_on(project, x, y):
+				count += 1
+				min_x = mini(min_x, x)
+				min_y = mini(min_y, y)
+				max_x = maxi(max_x, x)
+				max_y = maxi(max_y, y)
+	if count == 0:
+		return {"has_selection": false, "pixel_count": 0, "x": 0, "y": 0, "width": 0, "height": 0}
+	if not flagged and project.has_method("selection_map_changed"):
+		project.selection_map_changed()
+	return {
+		"has_selection": true,
+		"pixel_count": count,
+		"x": min_x,
+		"y": min_y,
+		"width": max_x - min_x + 1,
+		"height": max_y - min_y + 1,
+	}
+
+
+func _apply_canvas_image_no_undo(image: Image, frame_idx: int, layer_idx: int) -> void:
+	var project = _api.project.current_project
+	if project == null:
+		return
+	if frame_idx < 0 or frame_idx >= project.frames.size():
+		return
+	if layer_idx < 0 or layer_idx >= project.layers.size():
+		return
+	var cel = project.frames[frame_idx].cels[layer_idx]
+	if cel == null or not _cel_is_drawable(cel):
+		return
+	image.convert(project.get_image_format())
+	var cel_image: Image = cel.get_image()
+	if cel.has_method("ensure_canvas_rect_in_bounds"):
+		cel.ensure_canvas_rect_in_bounds(Vector2i.ZERO, project.size)
+		cel_image = cel.get_image()
+		cel_image.blit_rect(image, Rect2i(Vector2i.ZERO, project.size), -_get_cel_offset(cel))
+		if cel.has_method("shrink_to_content"):
+			cel.shrink_to_content()
+		cel_image = cel.get_image()
+	else:
+		cel_image.fill(0)
+		cel_image.blit_rect(image, Rect2i(Vector2i.ZERO, image.get_size()), Vector2i.ZERO)
+	if cel_image.has_method("convert_rgb_to_indexed"):
+		cel_image.convert_rgb_to_indexed()
+	if cel.has_method("update_tilemap"):
+		cel.update_tilemap()
+	if cel.has_method("update_texture"):
+		cel.update_texture()
+
+
+func _commit_canvas_images_batch(project, jobs: Array, action_name: String, new_size = null) -> void:
+	## jobs: Array of {frame, layer, image} canvas-sized Images.
+	if jobs.is_empty() and new_size == null:
+		return
+	var undo_data := {}
+	for job in jobs:
+		var cel = project.frames[int(job.frame)].cels[int(job.layer)]
+		var captured := _capture_cel_undo_data(cel, cel.get_image())
+		for key in captured.keys():
+			undo_data[key] = captured[key]
+	var old_size: Vector2i = project.size
+	if new_size != null:
+		project.size = new_size
+		if "selection_map" in project and project.selection_map != null:
+			project.selection_map.copy_from(Image.create_empty(int(new_size.x), int(new_size.y), false, Image.FORMAT_LA8))
+			if project.has_method("selection_map_changed"):
+				project.selection_map_changed()
+	for job in jobs:
+		_apply_canvas_image_no_undo(job.image, int(job.frame), int(job.layer))
+	var ur = project.undo_redo
+	if ur:
+		ur.create_action(action_name)
+		var redo_data := {}
+		for job in jobs:
+			var cel = project.frames[int(job.frame)].cels[int(job.layer)]
+			var captured := _capture_cel_undo_data(cel, cel.get_image())
+			for key in captured.keys():
+				redo_data[key] = captured[key]
+		if project.has_method("deserialize_cel_undo_data"):
+			project.deserialize_cel_undo_data(redo_data, undo_data)
+		if new_size != null:
+			ur.add_do_property(project, "size", new_size)
+			ur.add_undo_property(project, "size", old_size)
+		var global_node = _api.get_node_or_null("/root/Global")
+		if global_node and global_node.has_method("undo_or_redo"):
+			ur.add_do_method(global_node.undo_or_redo.bind(false))
+			ur.add_undo_method(global_node.undo_or_redo.bind(true))
+		ur.commit_action()
+	_refresh_canvas_full()
+
+
+func _rotate_canvas_image(src: Image, degrees_cw: int) -> Image:
+	var d := ((degrees_cw % 360) + 360) % 360
+	var out: Image = src.duplicate()
+	if d == 0:
+		return out
+	if d == 180:
+		out.rotate_180()
+		return out
+	if out.has_method("rotate_90"):
+		if d == 90:
+			out.rotate_90(CLOCKWISE)
+		elif d == 270:
+			out.rotate_90(COUNTERCLOCKWISE)
+		return out
+	var w := src.get_width()
+	var h := src.get_height()
+	var nw := h
+	var nh := w
+	var rotated := Image.create(nw, nh, false, src.get_format())
+	for y in range(h):
+		for x in range(w):
+			var col := src.get_pixel(x, y)
+			if d == 90:
+				rotated.set_pixel(h - 1 - y, x, col)
+			else:
+				rotated.set_pixel(y, w - 1 - x, col)
+	return rotated
+
+
+func _resolve_cel_target(params: Dictionary, project) -> Dictionary:
+	var frame_idx: int = project.current_frame
+	if params.has("frame") and params["frame"] != null:
+		frame_idx = int(params["frame"])
+	var layer_idx: int = _resolve_layer_index(params, project)
+	if frame_idx < 0 or frame_idx >= project.frames.size():
+		return {"error": "Frame index out of bounds: %d (0..%d)" % [frame_idx, project.frames.size() - 1]}
+	if layer_idx < 0 or layer_idx >= project.layers.size():
+		return {"error": "Layer index out of bounds or not found: %s" % str(params.get("layer_id", params.get("layer_name", params.get("layer", layer_idx))))}
+	if layer_idx >= project.frames[frame_idx].cels.size():
+		return {"error": "Cel at [frame:%d, layer:%d] is missing" % [frame_idx, layer_idx]}
+	var cel = project.frames[frame_idx].cels[layer_idx]
+	if cel == null:
+		return {"error": "Cel at [frame:%d, layer:%d] is missing" % [frame_idx, layer_idx]}
+	return {"error": "", "frame": frame_idx, "layer": layer_idx, "cel": cel}
+
+
+func _cmd_get_selection(_params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var bounds := _selection_bounds(project)
+	bounds["clipboard_ready"] = _sel_clipboard_image != null
+	return {"success": true, "data": bounds}
+
+
+func _cmd_fill_selection(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	if not ("has_selection" in project) or not bool(project.has_selection):
+		return {"success": false, "error": "No active selection to fill"}
+	var target := _get_target_cel_and_image(params, true)
+	if target.error != "":
+		return {"success": false, "error": target.error}
+	var color_hex: String = str(params.get("color", "")).strip_edges()
+	if color_hex.is_empty() or (color_hex.to_lower() != "transparent" and not Color.html_is_valid(color_hex)):
+		return {"success": false, "error": "Invalid or missing fill color"}
+	var color := Color.TRANSPARENT if color_hex.to_lower() == "transparent" else _parse_color(params, "color", Color.BLACK)
+	var blend: bool = bool(params.get("blend", false))
+	var img: Image = target.image
+	var filled := 0
+	var w := int(project.size.x)
+	var h := int(project.size.y)
+	for y in range(h):
+		for x in range(w):
+			if not _selection_pixel_on(project, x, y):
+				continue
+			if blend:
+				var dst := img.get_pixel(x, y)
+				img.set_pixel(x, y, dst.blend(color))
+			else:
+				img.set_pixel(x, y, color)
+			filled += 1
+	_commit_image_change(img, "Fill Selection", target.frame, target.layer)
+	return {"success": true, "data": {"filled_pixels": filled, "frame": target.frame, "layer": target.layer, "color": color.to_html()}}
+
+
+func _cmd_erase_selection(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	if not ("has_selection" in project) or not bool(project.has_selection):
+		return {"success": false, "error": "No active selection to erase"}
+	var target := _get_target_cel_and_image(params, true)
+	if target.error != "":
+		return {"success": false, "error": target.error}
+	var img: Image = target.image
+	var erased := 0
+	var w := int(project.size.x)
+	var h := int(project.size.y)
+	for y in range(h):
+		for x in range(w):
+			if _selection_pixel_on(project, x, y):
+				img.set_pixel(x, y, Color.TRANSPARENT)
+				erased += 1
+	_commit_image_change(img, "Erase Selection", target.frame, target.layer)
+	return {"success": true, "data": {"erased_pixels": erased, "frame": target.frame, "layer": target.layer}}
+
+
+func _cmd_copy_selection(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var target := _get_target_cel_and_image(params, false)
+	if target.error != "":
+		return {"success": false, "error": target.error}
+	var img: Image = target.image
+	var w := int(project.size.x)
+	var h := int(project.size.y)
+	var has_sel: bool = ("has_selection" in project) and bool(project.has_selection)
+	var bounds := _selection_bounds(project) if has_sel else {"has_selection": false, "x": 0, "y": 0, "width": w, "height": h, "pixel_count": w * h}
+	var clip := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var copied := 0
+	for y in range(h):
+		for x in range(w):
+			if has_sel and not _selection_pixel_on(project, x, y):
+				continue
+			var col := img.get_pixel(x, y)
+			clip.set_pixel(x, y, col)
+			if col.a > 0.0:
+				copied += 1
+	_sel_clipboard_image = clip
+	_sel_clipboard_origin = Vector2i(int(bounds.x), int(bounds.y))
+	if _api.selection and _api.selection.has_method("copy") and has_sel:
+		_api.selection.copy()
+	return {
+		"success": true,
+		"data": {
+			"copied_pixels": copied,
+			"x": bounds.x,
+			"y": bounds.y,
+			"width": bounds.width,
+			"height": bounds.height,
+			"used_selection": has_sel,
+			"frame": target.frame,
+			"layer": target.layer,
+		}
+	}
+
+
+func _cmd_paste_selection(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	if _sel_clipboard_image == null:
+		return {"success": false, "error": "Clipboard is empty. Call copy_selection first."}
+	var target := _get_target_cel_and_image(params, true)
+	if target.error != "":
+		return {"success": false, "error": target.error}
+	var img: Image = target.image
+	var dx: int = int(params.get("x", _sel_clipboard_origin.x)) - _sel_clipboard_origin.x
+	var dy: int = int(params.get("y", _sel_clipboard_origin.y)) - _sel_clipboard_origin.y
+	if params.has("dx"):
+		dx = int(params.get("dx", 0))
+	if params.has("dy"):
+		dy = int(params.get("dy", 0))
+	var blend: bool = bool(params.get("blend", true))
+	var w := int(project.size.x)
+	var h := int(project.size.y)
+	var pasted := 0
+	var clip_w := _sel_clipboard_image.get_width()
+	var clip_h := _sel_clipboard_image.get_height()
+	for y in range(clip_h):
+		for x in range(clip_w):
+			var col := _sel_clipboard_image.get_pixel(x, y)
+			if col.a <= 0.0:
+				continue
+			var nx := x + dx
+			var ny := y + dy
+			if nx < 0 or ny < 0 or nx >= w or ny >= h:
+				continue
+			if blend:
+				img.set_pixel(nx, ny, img.get_pixel(nx, ny).blend(col))
+			else:
+				img.set_pixel(nx, ny, col)
+			pasted += 1
+	_commit_image_change(img, "Paste Selection", target.frame, target.layer)
+	return {"success": true, "data": {"pasted_pixels": pasted, "dx": dx, "dy": dy, "frame": target.frame, "layer": target.layer}}
+
+
+func _cmd_crop_to_selection(_params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	if not ("has_selection" in project) or not bool(project.has_selection):
+		return {"success": false, "error": "No active selection to crop to"}
+	var orig_w := int(project.size.x)
+	var orig_h := int(project.size.y)
+	var drawing_algos = _api.general.get_drawing_algos()
+	if drawing_algos != null and drawing_algos.has_method("crop_to_selection"):
+		drawing_algos.crop_to_selection()
+	else:
+		var bounds := _selection_bounds(project)
+		if not bounds.has_selection:
+			return {"success": false, "error": "Selection is empty"}
+		drawing_algos = _api.general.get_drawing_algos()
+		if drawing_algos != null and drawing_algos.has_method("resize_canvas"):
+			drawing_algos.resize_canvas(int(bounds.width), int(bounds.height), -int(bounds.x), -int(bounds.y))
+		else:
+			return {"success": false, "error": "DrawingAlgos.crop_to_selection is not available"}
+	_refresh_canvas_full()
+	return {
+		"success": true,
+		"data": {
+			"original_size": [orig_w, orig_h],
+			"new_size": [int(project.size.x), int(project.size.y)],
+		}
+	}
+
+
+func _cmd_get_cel(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var target := _resolve_cel_target(params, project)
+	if target.error != "":
+		return {"success": false, "error": target.error}
+	var cel = target.cel
+	var layer = project.layers[target.layer]
+	var linked := false
+	var link_count := 0
+	if "link_set" in cel and cel.link_set != null:
+		linked = true
+		if cel.link_set is Dictionary and cel.link_set.has("cels"):
+			link_count = cel.link_set["cels"].size()
+	var offset := _get_cel_offset(cel)
+	var img_size := Vector2i.ZERO
+	if cel.has_method("get_image") and cel.get_image() != null:
+		img_size = cel.get_image().get_size()
+	return {
+		"success": true,
+		"data": {
+			"frame": target.frame,
+			"layer": target.layer,
+			"layer_id": _get_or_create_layer_id(layer),
+			"layer_name": str(layer.name),
+			"class_name": cel.get_class_name() if cel.has_method("get_class_name") else "BaseCel",
+			"opacity": float(cel.opacity) if "opacity" in cel else 1.0,
+			"z_index": int(cel.z_index) if "z_index" in cel else 0,
+			"offset": [offset.x, offset.y],
+			"image_size": [img_size.x, img_size.y],
+			"linked": linked,
+			"link_count": link_count,
+			"user_data": str(cel.user_data) if "user_data" in cel else "",
+		}
+	}
+
+
+func _cmd_set_cel_opacity(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var frame_res := _resolve_frame_indices(project, params)
+	if frame_res.error != "":
+		return {"success": false, "error": frame_res.error}
+	var layer_idx: int = _resolve_layer_index(params, project)
+	if layer_idx < 0 or layer_idx >= project.layers.size():
+		return {"success": false, "error": "Layer index out of bounds or not found"}
+	var opacity: float = clampf(float(params.get("opacity", 1.0)), 0.0, 1.0)
+	var ur = project.undo_redo
+	if ur:
+		ur.create_action("Set Cel Opacity")
+	var updated: Array = []
+	for fi in frame_res.frames:
+		if fi < 0 or fi >= project.frames.size() or layer_idx >= project.frames[fi].cels.size():
+			continue
+		var cel = project.frames[fi].cels[layer_idx]
+		if cel == null or not ("opacity" in cel):
+			continue
+		var old_opacity: float = float(cel.opacity)
+		cel.opacity = opacity
+		if ur:
+			ur.add_do_property(cel, "opacity", opacity)
+			ur.add_undo_property(cel, "opacity", old_opacity)
+		updated.append(fi)
+	if ur:
+		ur.commit_action(false)
+	_refresh_canvas_full()
+	return {"success": true, "data": {"opacity": opacity, "layer": layer_idx, "frames": updated, "layer_id": _get_or_create_layer_id(project.layers[layer_idx])}}
+
+
+func _cmd_set_cel_z_index(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var frame_res := _resolve_frame_indices(project, params)
+	if frame_res.error != "":
+		return {"success": false, "error": frame_res.error}
+	var layer_idx: int = _resolve_layer_index(params, project)
+	if layer_idx < 0 or layer_idx >= project.layers.size():
+		return {"success": false, "error": "Layer index out of bounds or not found"}
+	var z_index: int = int(params.get("z_index", 0))
+	var ur = project.undo_redo
+	if ur:
+		ur.create_action("Set Cel Z-Index")
+	var updated: Array = []
+	for fi in frame_res.frames:
+		if fi < 0 or fi >= project.frames.size() or layer_idx >= project.frames[fi].cels.size():
+			continue
+		var cel = project.frames[fi].cels[layer_idx]
+		if cel == null or not ("z_index" in cel):
+			continue
+		var old_z: int = int(cel.z_index)
+		cel.z_index = z_index
+		if ur:
+			ur.add_do_property(cel, "z_index", z_index)
+			ur.add_undo_property(cel, "z_index", old_z)
+		updated.append(fi)
+	if project.has_method("order_layers"):
+		project.order_layers()
+	if ur:
+		ur.commit_action(false)
+	_refresh_canvas_full()
+	return {"success": true, "data": {"z_index": z_index, "layer": layer_idx, "frames": updated, "layer_id": _get_or_create_layer_id(project.layers[layer_idx])}}
+
+
+func _cmd_link_cels(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var layer_idx: int = _resolve_layer_index(params, project)
+	if layer_idx < 0 or layer_idx >= project.layers.size():
+		return {"success": false, "error": "Layer index out of bounds or not found"}
+	var layer = project.layers[layer_idx]
+	if not layer.has_method("link_cel"):
+		return {"success": false, "error": "This Pixelorama version does not support linked cels"}
+	var has_selector := params.has("frames") or params.has("from_frame") or params.has("to_frame") or params.has("tag") or params.has("all_frames") or params.has("frame")
+	var frame_res := _resolve_frame_indices(project, params, "", not has_selector)
+	if frame_res.error != "":
+		return {"success": false, "error": frame_res.error}
+	var frames: Array = frame_res.frames
+	if frames.size() < 2:
+		return {"success": false, "error": "link_cels needs at least two frames on the same layer"}
+	var source_frame: int = int(frames[0])
+	if source_frame < 0 or source_frame >= project.frames.size():
+		return {"success": false, "error": "Source frame out of bounds"}
+	var source_cel = project.frames[source_frame].cels[layer_idx]
+	if source_cel == null:
+		return {"success": false, "error": "Source cel is missing"}
+	var link_set = source_cel.link_set if ("link_set" in source_cel and source_cel.link_set != null) else {"cels": []}
+	var source_content = source_cel.copy_content() if source_cel.has_method("copy_content") else source_cel.get_content()
+	var ur = project.undo_redo
+	if ur:
+		ur.create_action("Link Cels")
+	var linked_frames: Array = []
+	for fi in frames:
+		if fi < 0 or fi >= project.frames.size() or layer_idx >= project.frames[fi].cels.size():
+			return {"success": false, "error": "Frame index out of bounds: %d" % fi}
+		var cel = project.frames[fi].cels[layer_idx]
+		if cel == null:
+			return {"success": false, "error": "Cel at [frame:%d, layer:%d] is missing" % [fi, layer_idx]}
+		var old_link = cel.link_set if "link_set" in cel else null
+		var old_content = cel.copy_content() if cel.has_method("copy_content") else null
+		var new_content = old_content if cel == source_cel else source_content
+		layer.link_cel(cel, link_set)
+		if cel != source_cel and cel.has_method("set_content") and source_content != null:
+			cel.set_content(source_content, source_cel.image_texture if "image_texture" in source_cel else null)
+		if ur:
+			ur.add_do_method(layer.link_cel.bind(cel, link_set))
+			ur.add_undo_method(layer.link_cel.bind(cel, old_link))
+			if old_content != null and cel.has_method("set_content"):
+				ur.add_undo_method(cel.set_content.bind(old_content))
+				ur.add_do_method(cel.set_content.bind(new_content))
+		linked_frames.append(fi)
+	if ur:
+		ur.commit_action(false)
+	_refresh_canvas_full()
+	return {"success": true, "data": {"layer": layer_idx, "layer_id": _get_or_create_layer_id(layer), "frames": linked_frames, "source_frame": source_frame}}
+
+
+func _cmd_unlink_cels(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var layer_idx: int = _resolve_layer_index(params, project)
+	if layer_idx < 0 or layer_idx >= project.layers.size():
+		return {"success": false, "error": "Layer index out of bounds or not found"}
+	var layer = project.layers[layer_idx]
+	if not layer.has_method("link_cel"):
+		return {"success": false, "error": "This Pixelorama version does not support linked cels"}
+	var frame_res := _resolve_frame_indices(project, params)
+	if frame_res.error != "":
+		if not params.has("frames") and not params.has("from_frame") and not params.has("to_frame") and not params.has("tag") and not params.has("all_frames"):
+			frame_res = {"error": "", "frames": [project.current_frame]}
+		else:
+			return {"success": false, "error": frame_res.error}
+	var ur = project.undo_redo
+	if ur:
+		ur.create_action("Unlink Cels")
+	var unlinked: Array = []
+	for fi in frame_res.frames:
+		if fi < 0 or fi >= project.frames.size() or layer_idx >= project.frames[fi].cels.size():
+			continue
+		var cel = project.frames[fi].cels[layer_idx]
+		if cel == null or not ("link_set" in cel) or cel.link_set == null:
+			continue
+		var old_link = cel.link_set
+		var independent = cel.copy_content() if cel.has_method("copy_content") else null
+		layer.link_cel(cel, null)
+		if independent != null and cel.has_method("set_content"):
+			cel.set_content(independent)
+		if ur:
+			ur.add_do_method(layer.link_cel.bind(cel, null))
+			ur.add_undo_method(layer.link_cel.bind(cel, old_link))
+			if independent != null and cel.has_method("set_content"):
+				ur.add_do_method(cel.set_content.bind(independent))
+		unlinked.append(fi)
+	if ur:
+		ur.commit_action(false)
+	_refresh_canvas_full()
+	return {"success": true, "data": {"layer": layer_idx, "layer_id": _get_or_create_layer_id(layer), "frames": unlinked}}
+
+
+func _cmd_set_layer_new_cels_linked(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var layer_idx: int = _resolve_layer_index(params, project)
+	if layer_idx < 0 or layer_idx >= project.layers.size():
+		return {"success": false, "error": "Layer index out of bounds or not found"}
+	var layer = project.layers[layer_idx]
+	if not ("new_cels_linked" in layer):
+		return {"success": false, "error": "Layer does not support new_cels_linked"}
+	var linked: bool = bool(params.get("linked", true))
+	var old_val: bool = bool(layer.new_cels_linked)
+	layer.new_cels_linked = linked
+	var ur = project.undo_redo
+	if ur:
+		ur.create_action("Set New Cels Linked")
+		ur.add_do_property(layer, "new_cels_linked", linked)
+		ur.add_undo_property(layer, "new_cels_linked", old_val)
+		ur.commit_action(false)
+	return {"success": true, "data": {"layer": layer_idx, "layer_id": _get_or_create_layer_id(layer), "new_cels_linked": linked}}
+
+
+func _cmd_move_frame(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var from_idx: int = int(params.get("from_frame", params.get("frame", project.current_frame)))
+	var to_idx: int = int(params.get("to_frame", -1))
+	if from_idx < 0 or from_idx >= project.frames.size():
+		return {"success": false, "error": "from_frame %d out of bounds (0..%d)" % [from_idx, project.frames.size() - 1]}
+	if to_idx < 0 or to_idx >= project.frames.size():
+		return {"success": false, "error": "to_frame %d out of bounds (0..%d)" % [to_idx, project.frames.size() - 1]}
+	if from_idx == to_idx:
+		return {"success": true, "data": {"from_frame": from_idx, "to_frame": to_idx, "moved": false}}
+	if not project.has_method("move_frames"):
+		var frame_obj = project.frames[from_idx]
+		project.frames.remove_at(from_idx)
+		project.frames.insert(to_idx, frame_obj)
+	else:
+		var from_arr := PackedInt32Array([from_idx])
+		var to_arr := PackedInt32Array([to_idx])
+		var ur = project.undo_redo
+		if ur:
+			ur.create_action("Move Frame")
+			ur.add_do_method(project.move_frames.bind(from_arr, to_arr))
+			ur.add_undo_method(project.move_frames.bind(to_arr, from_arr))
+			ur.commit_action()
+		else:
+			project.move_frames(from_arr, to_arr)
+	_refresh_canvas_full()
+	return {"success": true, "data": {"from_frame": from_idx, "to_frame": to_idx, "moved": true, "total_frames": project.frames.size(), "current_frame": project.current_frame}}
+
+
+func _get_animation_timeline():
+	var timeline = _api.get_node_or_null("/root/Global/AnimationTimeline")
+	if timeline:
+		return timeline
+	var global = _api.general.get_global()
+	if global and "animation_timeline" in global:
+		return global.animation_timeline
+	return null
+
+
+func _cmd_play_animation(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	if project.frames.size() < 2:
+		return {"success": false, "error": "Need at least 2 frames to play animation"}
+	var timeline = _get_animation_timeline()
+	if timeline == null or not timeline.has_method("play_animation"):
+		return {"success": false, "error": "Animation timeline is not available"}
+	var forward: bool = bool(params.get("forward", true))
+	timeline.play_animation(true, forward)
+	return {"success": true, "data": {"playing": true, "forward": forward, "fps": project.fps, "frames": project.frames.size()}}
+
+
+func _cmd_stop_animation(_params: Dictionary) -> Dictionary:
+	var timeline = _get_animation_timeline()
+	if timeline == null or not timeline.has_method("play_animation"):
+		return {"success": false, "error": "Animation timeline is not available"}
+	timeline.play_animation(false, true)
+	return {"success": true, "data": {"playing": false}}
+
+
+func _collect_flip_rotate_targets(project, params: Dictionary, require_all: bool) -> Dictionary:
+	var frames: Array = []
+	var layers: Array = []
+	var all_frames: bool = require_all or bool(params.get("all_frames", true))
+	var all_layers: bool = require_all or bool(params.get("all_layers", true))
+	if all_frames:
+		for i in range(project.frames.size()):
+			frames.append(i)
+	else:
+		var frame_res := _resolve_frame_indices(project, params)
+		if frame_res.error != "":
+			if params.has("frame"):
+				var fi := int(params["frame"])
+				if fi < 0 or fi >= project.frames.size():
+					return {"error": "Frame index out of bounds: %d" % fi}
+				frames = [fi]
+			else:
+				frames = [project.current_frame]
+		else:
+			frames = frame_res.frames
+	if all_layers:
+		for i in range(project.layers.size()):
+			layers.append(i)
+	else:
+		var layer_idx: int = _resolve_layer_index(params, project)
+		if layer_idx < 0 or layer_idx >= project.layers.size():
+			return {"error": "Layer index out of bounds or not found"}
+		layers = [layer_idx]
+	return {"error": "", "frames": frames, "layers": layers}
+
+
+func _cmd_flip_canvas(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var axis: String = str(params.get("axis", "horizontal")).strip_edges().to_lower()
+	if axis != "horizontal" and axis != "vertical" and axis != "both":
+		return {"success": false, "error": "axis must be 'horizontal', 'vertical', or 'both'"}
+	var targets := _collect_flip_rotate_targets(project, params, false)
+	if targets.error != "":
+		return {"success": false, "error": targets.error}
+	var jobs: Array = []
+	var skipped_locked: Array = []
+	for fi in targets.frames:
+		for li in targets.layers:
+			var lock_err := _check_layer_unlocked(project, li, params)
+			if lock_err != "":
+				if not skipped_locked.has(li):
+					skipped_locked.append(li)
+				continue
+			if li >= project.frames[fi].cels.size():
+				continue
+			var cel = project.frames[fi].cels[li]
+			if cel == null or not _cel_is_drawable(cel):
+				continue
+			var img: Image = _cel_to_canvas_image(cel, project)
+			if axis == "vertical" or axis == "both":
+				img.flip_y()
+			if axis == "horizontal" or axis == "both":
+				img.flip_x()
+			jobs.append({"frame": fi, "layer": li, "image": img})
+	if jobs.is_empty():
+		return {"success": false, "error": "No unlocked PixelCels to flip"}
+	_commit_canvas_images_batch(project, jobs, "Flip Canvas")
+	return {"success": true, "data": {"axis": axis, "cels_flipped": jobs.size(), "skipped_locked_layers": skipped_locked}}
+
+
+func _cmd_rotate_canvas(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var degrees: int = int(params.get("degrees", 90))
+	var clockwise: bool = bool(params.get("clockwise", true))
+	if degrees < 0:
+		clockwise = not clockwise
+		degrees = absi(degrees)
+	if degrees % 90 != 0:
+		return {"success": false, "error": "rotate_canvas only supports 90-degree increments (90, 180, 270)"}
+	var cw := degrees % 360
+	if not clockwise:
+		cw = (360 - cw) % 360
+	if cw == 0:
+		return {"success": true, "data": {"degrees": 0, "size": [int(project.size.x), int(project.size.y)]}}
+	for li in range(project.layers.size()):
+		var lock_err := _check_layer_unlocked(project, li, params)
+		if lock_err != "":
+			return {"success": false, "error": lock_err}
+	var jobs: Array = []
+	for fi in range(project.frames.size()):
+		for li in range(project.layers.size()):
+			if li >= project.frames[fi].cels.size():
+				continue
+			var cel = project.frames[fi].cels[li]
+			if cel == null or not _cel_is_drawable(cel):
+				continue
+			var img: Image = _cel_to_canvas_image(cel, project)
+			jobs.append({"frame": fi, "layer": li, "image": _rotate_canvas_image(img, cw)})
+	var old_w := int(project.size.x)
+	var old_h := int(project.size.y)
+	var new_size := Vector2i(old_w, old_h)
+	if cw == 90 or cw == 270:
+		new_size = Vector2i(old_h, old_w)
+	_commit_canvas_images_batch(project, jobs, "Rotate Canvas", new_size)
+	var canvas = _api.general.get_canvas()
+	if canvas:
+		var cam = canvas.get("camera")
+		if cam and cam.has_method("fit_to_frame"):
+			cam.fit_to_frame()
+	return {"success": true, "data": {"degrees_clockwise": cw, "original_size": [old_w, old_h], "new_size": [int(project.size.x), int(project.size.y)], "cels_rotated": jobs.size()}}
+
+
+func _cmd_set_grid(params: Dictionary) -> Dictionary:
+	var global = _api.general.get_global()
+	if global == null:
+		return {"success": false, "error": "Global singleton not found"}
+	var enabled: bool = bool(params.get("enabled", true))
+	var pixel_grid: bool = bool(params.get("pixel_grid", false))
+	if "draw_grid" in global:
+		global.draw_grid = enabled
+	if "draw_pixel_grid" in global:
+		global.draw_pixel_grid = pixel_grid
+	var project = _api.project.current_project
+	if project != null and params.has("width") and params.has("height"):
+		var gw: int = maxi(1, int(params.get("width", 1)))
+		var gh: int = maxi(1, int(params.get("height", 1)))
+		if "tiles" in project and project.tiles != null:
+			if "grid_size" in project.tiles:
+				project.tiles.grid_size = Vector2i(gw, gh)
+			elif "size" in project.tiles:
+				project.tiles.size = Vector2i(gw, gh)
+	_refresh_canvas_full()
+	return {"success": true, "data": {"enabled": enabled, "pixel_grid": pixel_grid, "width": params.get("width", null), "height": params.get("height", null)}}
+
+
+func _is_symmetry_guide(guide) -> bool:
+	if guide == null:
+		return false
+	var script = guide.get_script()
+	if script != null and str(script.resource_path).find("Symmetry") != -1:
+		return true
+	return str(guide.get_class()).find("Symmetry") != -1
+
+
+func _guide_type_name(guide) -> String:
+	if guide == null or not ("type" in guide):
+		return "unknown"
+	var t: int = int(guide.type)
+	match t:
+		0: return "horizontal"
+		1: return "vertical"
+		2: return "xy"
+		3: return "x_minus_y"
+		_: return "unknown"
+
+
+func _guide_position(guide) -> float:
+	if guide == null or not ("points" in guide) or guide.points.size() == 0:
+		return 0.0
+	if int(guide.type) == 0:
+		return float(guide.points[0].y)
+	return float(guide.points[0].x)
+
+
+func _cmd_get_guides(_params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var guides: Array = []
+	if "guides" in project:
+		for i in range(project.guides.size()):
+			var guide = project.guides[i]
+			if guide == null or not is_instance_valid(guide):
+				continue
+			if _is_symmetry_guide(guide):
+				continue
+			guides.append({"index": i, "type": _guide_type_name(guide), "position": _guide_position(guide)})
+	return {"success": true, "data": {"guides": guides, "count": guides.size()}}
+
+
+func _cmd_add_guide(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var type_str: String = str(params.get("type", "horizontal")).strip_edges().to_lower()
+	var is_horizontal := type_str == "horizontal" or type_str == "h" or type_str == "y"
+	var pos: float = float(params.get("position", 0.0))
+	var canvas = _api.general.get_canvas()
+	if canvas == null:
+		return {"success": false, "error": "Canvas is not available"}
+	var guide_script = load("res://src/UI/Canvas/Rulers/Guide.gd")
+	if guide_script == null:
+		return {"success": false, "error": "Pixelorama Guide class could not be loaded"}
+	var guide = guide_script.new()
+	guide.type = 0 if is_horizontal else 1
+	if is_horizontal:
+		guide.add_point(Vector2(-99999, pos))
+		guide.add_point(Vector2(99999, pos))
+	else:
+		guide.add_point(Vector2(pos, -99999))
+		guide.add_point(Vector2(pos, 99999))
+	guide.has_focus = false
+	guide.project = project
+	canvas.add_child(guide)
+	_refresh_canvas_full()
+	return {"success": true, "data": {"type": "horizontal" if is_horizontal else "vertical", "position": pos, "count": project.guides.size() if "guides" in project else 0}}
+
+
+func _cmd_clear_guides(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	if not ("guides" in project):
+		return {"success": false, "error": "Project does not expose guides"}
+	var type_filter: String = str(params.get("type", "")).strip_edges().to_lower()
+	var removed := 0
+	var remaining: Array = []
+	for guide in project.guides:
+		if guide == null or not is_instance_valid(guide):
+			continue
+		var matches := type_filter.is_empty() or _guide_type_name(guide) == type_filter
+		if _is_symmetry_guide(guide) or not matches:
+			remaining.append(guide)
+			continue
+		guide.queue_free()
+		removed += 1
+	project.guides.clear()
+	for kept in remaining:
+		project.guides.append(kept)
+	_refresh_canvas_full()
+	return {"success": true, "data": {"removed": removed, "remaining": remaining.size()}}
+
+
+func _cmd_set_color_mode(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var mode: String = str(params.get("mode", "rgba")).strip_edges().to_lower()
+	var new_mode: int = Image.FORMAT_RGBA8
+	if mode == "indexed" or mode == "index":
+		new_mode = -1
+	elif mode == "rgba" or mode == "rgb" or mode == "rgba8":
+		new_mode = Image.FORMAT_RGBA8
+	else:
+		return {"success": false, "error": "mode must be 'rgba' or 'indexed'"}
+	if not ("color_mode" in project):
+		return {"success": false, "error": "Project does not expose color_mode"}
+	var old_mode: int = int(project.color_mode)
+	project.color_mode = new_mode
+	var ur = project.undo_redo
+	if ur:
+		ur.create_action("Set Color Mode")
+		ur.add_do_property(project, "color_mode", new_mode)
+		ur.add_undo_property(project, "color_mode", old_mode)
+		ur.commit_action(false)
+	_refresh_canvas_full()
+	var indexed := false
+	if project.has_method("is_indexed"):
+		indexed = bool(project.is_indexed())
+	return {"success": true, "data": {"mode": "indexed" if indexed or new_mode == -1 else "rgba", "color_mode": new_mode}}
+
+
+# ---------------------------------------------------------------------------
+# Tilemap layers (LayerTileMap / CelTileMap)
+# ---------------------------------------------------------------------------
+
+const _TILE_SHAPE_SQUARE := 0
+const _TILE_SHAPE_ISOMETRIC := 1
+const _TILE_SHAPE_HEXAGON := 3
+const _TILE_OFFSET_HORIZONTAL := 0
+const _TILE_OFFSET_VERTICAL := 1
+
+## Clockwise 90-degree states as [flip_h, flip_v, transpose], matching Pixelorama's tiles panel.
+const _TILE_ROTATION_STATES := [
+	[false, false, false],
+	[true, false, true],
+	[true, true, false],
+	[false, true, true],
+]
+
+## Compact 8-bit peering order for square tiles: E, SE, S, SW, W, NW, N, NE.
+const _SQUARE_8BIT_NEIGHBORS := [0, 3, 4, 7, 8, 11, 12, 15]
+## Compact 8-bit peering order for isometric tiles.
+const _ISO_8BIT_NEIGHBORS := [2, 5, 6, 9, 10, 13, 14, 1]
+
+
+func _tiles_panel_script():
+	return load("res://src/UI/TilesPanel.gd")
+
+
+func _get_placing_tiles() -> bool:
+	var panel = _tiles_panel_script()
+	if panel == null:
+		return false
+	return bool(panel.placing_tiles)
+
+
+func _set_placing_tiles(enabled: bool) -> bool:
+	var panel = _tiles_panel_script()
+	if panel == null:
+		return false
+	panel.placing_tiles = enabled
+	return true
+
+
+func _get_autotiling_enabled() -> bool:
+	var panel = _tiles_panel_script()
+	if panel == null:
+		return false
+	if not ("autotiling_enabled" in panel):
+		return false
+	return bool(panel.autotiling_enabled)
+
+
+func _set_autotiling_enabled(enabled: bool) -> bool:
+	var panel = _tiles_panel_script()
+	if panel == null or not ("autotiling_enabled" in panel):
+		return false
+	panel.autotiling_enabled = enabled
+	return true
+
+
+func _tilemap_mode_name() -> String:
+	return "draw_tiles" if _get_placing_tiles() else "draw_pixels"
+
+
+func _parse_tile_size_param(val, default_size: Vector2i = Vector2i(16, 16)) -> Vector2i:
+	if val == null:
+		return default_size
+	var t := typeof(val)
+	if t == TYPE_INT or t == TYPE_FLOAT:
+		var n := maxi(1, int(val))
+		return Vector2i(n, n)
+	if t == TYPE_VECTOR2I:
+		return Vector2i(maxi(1, val.x), maxi(1, val.y))
+	if t == TYPE_VECTOR2:
+		return Vector2i(maxi(1, int(val.x)), maxi(1, int(val.y)))
+	if t == TYPE_ARRAY and val.size() >= 2:
+		return Vector2i(maxi(1, int(val[0])), maxi(1, int(val[1])))
+	if t == TYPE_DICTIONARY:
+		if val.has("x") and val.has("y"):
+			return Vector2i(maxi(1, int(val["x"])), maxi(1, int(val["y"])))
+		if val.has("width") and val.has("height"):
+			return Vector2i(maxi(1, int(val["width"])), maxi(1, int(val["height"])))
+	if t == TYPE_STRING:
+		var s := str(val).strip_edges()
+		if s.is_valid_int():
+			var n := maxi(1, int(s))
+			return Vector2i(n, n)
+	return default_size
+
+
+func _parse_tile_shape_param(val) -> int:
+	if val == null:
+		return _TILE_SHAPE_SQUARE
+	if typeof(val) == TYPE_INT or typeof(val) == TYPE_FLOAT:
+		var n := int(val)
+		if n == _TILE_SHAPE_ISOMETRIC or n == _TILE_SHAPE_HEXAGON:
+			return n
+		return _TILE_SHAPE_SQUARE
+	var s := str(val).strip_edges().to_lower()
+	if s in ["isometric", "iso", "diamond"]:
+		return _TILE_SHAPE_ISOMETRIC
+	if s in ["hexagonal", "hexagon", "hex"]:
+		return _TILE_SHAPE_HEXAGON
+	return _TILE_SHAPE_SQUARE
+
+
+func _tile_shape_name(shape: int) -> String:
+	if shape == _TILE_SHAPE_ISOMETRIC:
+		return "isometric"
+	if shape == _TILE_SHAPE_HEXAGON:
+		return "hexagonal"
+	return "rectangular"
+
+
+func _layer_is_tilemap(layer) -> bool:
+	if layer == null:
+		return false
+	if layer.has_method("get_layer_type") and int(layer.get_layer_type()) == 3:
+		return true
+	if layer.has_method("get_class_name") and str(layer.get_class_name()) == "LayerTileMap":
+		return true
+	return "tileset" in layer and layer.has_method("new_empty_cel")
+
+
+func _cel_is_tilemap(cel) -> bool:
+	if cel == null:
+		return false
+	if cel.has_method("get_class_name") and str(cel.get_class_name()) == "CelTileMap":
+		return true
+	return cel.has_method("set_index") and cel.has_method("get_cell_at")
+
+
+func _resolve_tilemap_target(params: Dictionary, require_unlocked: bool = false) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"error": "No active project"}
+
+	var frame_idx: int = project.current_frame
+	if params.has("frame") and params["frame"] != null:
+		frame_idx = int(params["frame"])
+	if frame_idx < 0 or frame_idx >= project.frames.size():
+		return {"error": "Frame index out of bounds: %d (0..%d)" % [frame_idx, project.frames.size() - 1]}
+
+	var layer_idx: int = project.current_layer
+	if params.has("layer_id") or params.has("layer_name") or params.has("layer") or params.has("index"):
+		layer_idx = _resolve_layer_index(params, project)
+	if layer_idx < 0 or layer_idx >= project.layers.size():
+		return {"error": "Layer not found: %s" % str(params.get("layer_id", params.get("layer_name", params.get("layer", layer_idx))))}
+
+	if require_unlocked:
+		var lock_err := _check_layer_unlocked(project, layer_idx, params)
+		if lock_err != "":
+			return {"error": lock_err}
+
+	var layer = project.layers[layer_idx]
+	var type_err := _require_layer_type(project, layer_idx, 3, "this tilemap command")
+	if type_err != "":
+		return {"error": type_err}
+
+	var cel = project.frames[frame_idx].cels[layer_idx]
+	if not _cel_is_tilemap(cel):
+		return {"error": "Cel at [frame:%d, layer:%d] is not a CelTileMap" % [frame_idx, layer_idx]}
+
+	return {
+		"error": "",
+		"project": project,
+		"layer": layer,
+		"layer_idx": layer_idx,
+		"frame_idx": frame_idx,
+		"cel": cel,
+		"tileset": layer.tileset if "tileset" in layer else (cel.tileset if "tileset" in cel else null),
+	}
+
+
+func _commit_tilemap_cel_undo(project, cel, frame_idx: int, layer_idx: int, action_name: String, undo_data: Dictionary) -> void:
+	var ur = project.undo_redo
+	if ur == null or not project.has_method("deserialize_cel_undo_data"):
+		if cel.has_method("update_texture"):
+			cel.update_texture()
+		_refresh_canvas_full()
+		return
+	ur.create_action(action_name)
+	var redo_data := _capture_cel_undo_data(cel, cel.get_image() if cel.has_method("get_image") else null)
+	project.deserialize_cel_undo_data(redo_data, undo_data)
+	ur.add_do_property(project, "selected_cels", [])
+	ur.add_do_method(project.change_cel.bind(frame_idx, layer_idx))
+	ur.add_undo_property(project, "selected_cels", [])
+	ur.add_undo_method(project.change_cel.bind(frame_idx, layer_idx))
+	var global_node = _api.get_node_or_null("/root/Global")
+	if global_node and global_node.has_method("undo_or_redo"):
+		ur.add_do_method(global_node.undo_or_redo.bind(false, frame_idx, layer_idx, project))
+		ur.add_undo_method(global_node.undo_or_redo.bind(true, frame_idx, layer_idx, project))
+	if cel.has_method("update_texture"):
+		ur.add_do_method(cel.update_texture)
+		ur.add_undo_method(cel.update_texture)
+	ur.commit_action()
+	_refresh_canvas_full()
+
+
+func _tile_transform_from_params(params: Dictionary) -> Dictionary:
+	var rotation := 0
+	if params.has("rotation") and params["rotation"] != null:
+		rotation = int(params["rotation"])
+	rotation = posmod(rotation, 360)
+	if rotation % 90 != 0:
+		rotation = int(round(float(rotation) / 90.0)) * 90
+		rotation = posmod(rotation, 360)
+	var step := int(rotation / 90)
+	var state: Array = _TILE_ROTATION_STATES[step]
+	var flip_h: bool = bool(state[0])
+	var flip_v: bool = bool(state[1])
+	var transpose: bool = bool(state[2])
+	if bool(params.get("flip_h", false)):
+		flip_h = not flip_h
+	if bool(params.get("flip_v", false)):
+		flip_v = not flip_v
+	if bool(params.get("transpose", false)):
+		transpose = not transpose
+	return {"flip_h": flip_h, "flip_v": flip_v, "transpose": transpose, "rotation": rotation}
+
+
+func _bit_flag_on(val) -> bool:
+	if typeof(val) == TYPE_BOOL:
+		return val
+	if typeof(val) == TYPE_INT or typeof(val) == TYPE_FLOAT:
+		return int(val) != 0
+	if typeof(val) == TYPE_STRING:
+		var s := str(val).strip_edges().to_lower()
+		return s in ["1", "true", "yes", "on"]
+	return false
+
+
+func _eight_bit_neighbors_for_shape(shape: int) -> Array:
+	if shape == _TILE_SHAPE_ISOMETRIC:
+		return _ISO_8BIT_NEIGHBORS
+	return _SQUARE_8BIT_NEIGHBORS
+
+
+func _apply_autotiling_bits_to_tile(tile, tileset, bits) -> Dictionary:
+	if tile == null:
+		return {"error": "Tile is missing"}
+	if not ("terrain_peering_bits" in tile):
+		return {"error": "Autotiling bits require Pixelorama 1.2 or newer"}
+
+	var bits_type := typeof(bits)
+	if bits_type != TYPE_INT and bits_type != TYPE_FLOAT and bits_type != TYPE_ARRAY:
+		return {"error": "bits must be an array of 8 or 16 flags, or a 16-bit neighbor bitmask"}
+	if bits_type == TYPE_ARRAY and bits.size() != 8 and bits.size() != 16:
+		return {"error": "bits array must contain 8 or 16 flags"}
+
+	var peering: Array = []
+	peering.resize(16)
+	peering.fill(-1)
+
+	var shape := _TILE_SHAPE_SQUARE
+	if tileset != null and "tile_shape" in tileset:
+		shape = int(tileset.tile_shape)
+
+	var any_on := false
+	if bits_type == TYPE_INT or bits_type == TYPE_FLOAT:
+		var mask := int(bits)
+		for i in range(16):
+			if (mask & (1 << i)) != 0:
+				peering[i] = 0
+				any_on = true
+	elif bits.size() == 16:
+		for i in range(16):
+			if _bit_flag_on(bits[i]):
+				peering[i] = 0
+				any_on = true
+	else:
+		var neighbors: Array = _eight_bit_neighbors_for_shape(shape)
+		for i in range(8):
+			if _bit_flag_on(bits[i]):
+				peering[int(neighbors[i])] = 0
+				any_on = true
+
+	if "terrain_center_bit" in tile:
+		tile.terrain_center_bit = 0 if any_on else -1
+	tile.terrain_peering_bits = peering
+	return {"error": "", "peering_bits": peering.duplicate(), "terrain_center_bit": tile.terrain_center_bit if "terrain_center_bit" in tile else -1}
+
+
+func _tilemap_info_dict(project, layer, layer_idx: int, cel) -> Dictionary:
+	var tileset = layer.tileset if layer != null and "tileset" in layer else null
+	var tile_size := Vector2i(16, 16)
+	var shape := _TILE_SHAPE_SQUARE
+	var tile_count := 0
+	var tileset_name := ""
+	if tileset != null:
+		if "tile_size" in tileset:
+			tile_size = tileset.tile_size
+		if "tile_shape" in tileset:
+			shape = int(tileset.tile_shape)
+		if "tiles" in tileset:
+			tile_count = tileset.tiles.size()
+		if "name" in tileset:
+			tileset_name = str(tileset.name)
+	if layer != null and "place_only_mode" in layer and bool(layer.place_only_mode):
+		if "tile_size" in layer:
+			tile_size = layer.tile_size
+		if "tile_shape" in layer:
+			shape = int(layer.tile_shape)
+
+	var occupied := 0
+	if cel != null and "cells" in cel:
+		for coord in cel.cells:
+			var cell = cel.cells[coord]
+			if cell != null and int(cell.index) > 0:
+				occupied += 1
+
+	return {
+		"layer_id": _get_or_create_layer_id(layer) if layer != null else "",
+		"layer_index": layer_idx,
+		"layer_name": str(layer.name) if layer != null else "",
+		"tileset_name": tileset_name,
+		"tile_size": {"x": tile_size.x, "y": tile_size.y},
+		"shape": _tile_shape_name(shape),
+		"place_only": bool(layer.place_only_mode) if layer != null and "place_only_mode" in layer else false,
+		"mode": _tilemap_mode_name(),
+		"autotiling_enabled": _get_autotiling_enabled(),
+		"tile_count": tile_count,
+		"occupied_cells": occupied,
+		"supports_autotiling": tileset != null and "tiles" in tileset and tileset.tiles.size() > 0 and ("terrain_peering_bits" in tileset.tiles[0]),
+		"canvas_size": {"width": int(project.size.x), "height": int(project.size.y)} if project != null else {},
+	}
+
+
+func _cmd_create_tilemap_layer(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+
+	var layer_script = load("res://src/Classes/Layers/LayerTileMap.gd")
+	var tileset_script = load("res://src/Classes/TileSetCustom.gd")
+	if layer_script == null or tileset_script == null:
+		return {"success": false, "error": "Tilemap layers require Pixelorama 1.1 or newer"}
+	if not project.has_method("add_layers") or not ("tilesets" in project):
+		return {"success": false, "error": "This Pixelorama build does not expose tilemap project APIs"}
+
+	var layer_name := str(params.get("name", "")).strip_edges()
+	if layer_name.is_empty():
+		layer_name = "Tilemap %d" % (project.layers.size() + 1)
+	var tile_size := _parse_tile_size_param(params.get("tile_size", 16))
+	var shape := _parse_tile_shape_param(params.get("shape", "rectangular"))
+	var place_only := bool(params.get("place_only", false))
+	var tileset_name := str(params.get("tileset_name", layer_name)).strip_edges()
+	if tileset_name.is_empty():
+		tileset_name = layer_name
+
+	var tileset = tileset_script.new(tile_size, tileset_name, shape)
+	var offset_axis := _TILE_OFFSET_HORIZONTAL
+	var axis_raw = params.get("tile_offset_axis", params.get("hex_offset", "horizontal"))
+	if str(axis_raw).strip_edges().to_lower() in ["vertical", "flat", "flat_top", "1"]:
+		offset_axis = _TILE_OFFSET_VERTICAL
+	if "tile_offset_axis" in tileset:
+		tileset.tile_offset_axis = offset_axis
+
+	var new_layer = layer_script.new(project, tileset, layer_name)
+	if place_only and "place_only_mode" in new_layer:
+		new_layer.place_only_mode = true
+		if "tile_size" in new_layer:
+			new_layer.tile_size = tile_size
+		if "tile_shape" in new_layer:
+			new_layer.tile_shape = shape
+		if "tile_offset_axis" in new_layer:
+			new_layer.tile_offset_axis = offset_axis
+
+	var insert_idx: int = project.layers.size()
+	if params.has("above_layer"):
+		var above_idx := _resolve_layer_index({"layer": params["above_layer"]}, project)
+		if above_idx < 0 or above_idx >= project.layers.size():
+			return {"success": false, "error": "Invalid above_layer: %s" % str(params["above_layer"])}
+		insert_idx = above_idx + 1
+
+	var parent_layer = null
+	if insert_idx > 0 and insert_idx - 1 < project.layers.size() and "parent" in project.layers[insert_idx - 1]:
+		parent_layer = project.layers[insert_idx - 1].parent
+	new_layer.parent = parent_layer
+
+	var cels: Array = []
+	for _f in range(project.frames.size()):
+		cels.append(new_layer.new_empty_cel())
+
+	var previous_layer: int = project.current_layer
+	var ur = project.undo_redo
+	if ur:
+		ur.create_action("Add Tilemap Layer")
+		ur.add_do_method(project.add_layers.bind([new_layer], PackedInt32Array([insert_idx]), [cels]))
+		ur.add_undo_method(project.remove_layers.bind(PackedInt32Array([insert_idx])))
+		ur.add_do_method(project.change_cel.bind(-1, insert_idx))
+		ur.add_undo_method(project.change_cel.bind(-1, previous_layer))
+		var global_node = _api.get_node_or_null("/root/Global")
+		if global_node and global_node.has_method("undo_or_redo"):
+			ur.add_do_method(global_node.undo_or_redo.bind(false))
+			ur.add_undo_method(global_node.undo_or_redo.bind(true))
+		ur.commit_action()
+	else:
+		project.add_layers([new_layer], PackedInt32Array([insert_idx]), [cels])
+		project.current_layer = clampi(insert_idx, 0, project.layers.size() - 1)
+
+	for i in range(project.layers.size()):
+		project.layers[i].index = i
+	if project.has_method("order_layers"):
+		project.order_layers()
+	if project.has_signal("layers_updated"):
+		project.layers_updated.emit()
+
+	_api.project.select_cels([[project.current_frame, project.current_layer]])
+	_refresh_canvas_full()
+
+	var created = project.layers[clampi(insert_idx, 0, project.layers.size() - 1)]
+	var layer_id := _get_or_create_layer_id(created)
+	var info := _tilemap_info_dict(project, created, insert_idx, project.frames[project.current_frame].cels[insert_idx])
+	info["name"] = created.name
+	info["type"] = 3
+	info["total_layers"] = project.layers.size()
+	info["active_cursor"] = _get_active_cursor_info(project)
+	return {"success": true, "data": info}
+
+
+func _cmd_set_tilemap_mode(params: Dictionary) -> Dictionary:
+	var mode := str(params.get("mode", "")).strip_edges().to_lower()
+	if mode in ["draw_pixel", "pixels", "pixel"]:
+		mode = "draw_pixels"
+	if mode in ["draw_tile", "tiles", "tile", "place_tiles"]:
+		mode = "draw_tiles"
+	if mode != "draw_pixels" and mode != "draw_tiles":
+		return {"success": false, "error": "mode must be \"draw_pixels\" or \"draw_tiles\""}
+
+	if _tiles_panel_script() == null:
+		return {"success": false, "error": "Tilemap editing modes require Pixelorama 1.1 or newer"}
+
+	var project = _api.project.current_project
+	if mode == "draw_pixels" and project != null:
+		var layer_idx: int = project.current_layer
+		if params.has("layer_id") or params.has("layer") or params.has("layer_name"):
+			layer_idx = _resolve_layer_index(params, project)
+		if layer_idx >= 0 and layer_idx < project.layers.size():
+			var layer = project.layers[layer_idx]
+			if _layer_is_tilemap(layer) and "place_only_mode" in layer and bool(layer.place_only_mode):
+				return {"success": false, "error": "Place-only tilemap layers cannot switch to draw_pixels"}
+
+	if not _set_placing_tiles(mode == "draw_tiles"):
+		return {"success": false, "error": "Could not switch Pixelorama tilemap editing mode"}
+
+	return {
+		"success": true,
+		"data": {
+			"mode": _tilemap_mode_name(),
+			"autotiling_enabled": _get_autotiling_enabled(),
+		}
+	}
+
+
+func _cmd_place_tile(params: Dictionary) -> Dictionary:
+	var target := _resolve_tilemap_target(params, true)
+	if target.get("error", "") != "":
+		return {"success": false, "error": target["error"]}
+
+	var project = target["project"]
+	var cel = target["cel"]
+	var tileset = target["tileset"]
+	var layer_idx: int = target["layer_idx"]
+	var frame_idx: int = target["frame_idx"]
+	if tileset == null or not ("tiles" in tileset):
+		return {"success": false, "error": "Tilemap layer has no tileset"}
+
+	if not params.has("x") or not params.has("y"):
+		return {"success": false, "error": "place_tile requires tile coordinates x and y"}
+	var cell_coords := Vector2i(int(params["x"]), int(params["y"]))
+	var tile_index := int(params.get("tile_index", 0))
+	if tile_index < 0 or tile_index >= tileset.tiles.size():
+		return {"success": false, "error": "tile_index %d is out of range (0..%d). Draw tiles in draw_pixels mode first so the tileset can collect them." % [tile_index, tileset.tiles.size() - 1]}
+
+	if cel.has_method("is_within_canvas_bounds") and not cel.is_within_canvas_bounds(cell_coords, project.size):
+		# Allow isometric/hex cells that still intersect after expanding compact images.
+		if cel.has_method("ensure_fill_corners_in_bounds"):
+			cel.ensure_fill_corners_in_bounds([cell_coords])
+		if cel.has_method("is_within_canvas_bounds") and not cel.is_within_canvas_bounds(cell_coords, project.size):
+			return {"success": false, "error": "Tile coordinate (%d, %d) is outside the canvas" % [cell_coords.x, cell_coords.y]}
+
+	var xform := _tile_transform_from_params(params)
+	var undo_data := _capture_cel_undo_data(cel, cel.get_image())
+	var cell = cel.get_cell_at(cell_coords)
+	cel.set_index(cell, tile_index, true, xform["flip_h"], xform["flip_v"], xform["transpose"])
+
+	var used_autotile := false
+	if _get_autotiling_enabled() and cel.has_method("autotile"):
+		cel.autotile([cell_coords], tile_index == 0)
+		used_autotile = true
+
+	if cel.has_method("queue_update_cel_portions"):
+		cel.queue_update_cel_portions(true)
+	_commit_tilemap_cel_undo(project, cel, frame_idx, layer_idx, "Place Tile", undo_data)
+
+	var placed = cel.get_cell_at(cell_coords)
+	return {
+		"success": true,
+		"data": {
+			"layer_id": _get_or_create_layer_id(target["layer"]),
+			"layer_index": layer_idx,
+			"frame": frame_idx,
+			"x": cell_coords.x,
+			"y": cell_coords.y,
+			"tile_index": int(placed.index),
+			"requested_tile_index": tile_index,
+			"flip_h": bool(placed.flip_h),
+			"flip_v": bool(placed.flip_v),
+			"transpose": bool(placed.transpose),
+			"rotation": xform["rotation"],
+			"autotiled": used_autotile,
+		}
+	}
+
+
+func _cmd_set_autotiling_bits(params: Dictionary) -> Dictionary:
+	var target := _resolve_tilemap_target(params, true)
+	if target.get("error", "") != "":
+		return {"success": false, "error": target["error"]}
+
+	var project = target["project"]
+	var cel = target["cel"]
+	var tileset = target["tileset"]
+	if tileset == null or not ("tiles" in tileset):
+		return {"success": false, "error": "Tilemap layer has no tileset"}
+	if not params.has("tile_index"):
+		return {"success": false, "error": "set_autotiling_bits requires tile_index"}
+	if not params.has("bits"):
+		return {"success": false, "error": "set_autotiling_bits requires bits"}
+
+	var tile_index := int(params["tile_index"])
+	if tile_index < 0 or tile_index >= tileset.tiles.size():
+		return {"success": false, "error": "tile_index %d is out of range (0..%d)" % [tile_index, tileset.tiles.size() - 1]}
+
+	var bits = params["bits"]
+	if typeof(bits) == TYPE_STRING:
+		var parsed = JSON.parse_string(str(bits))
+		if parsed != null:
+			bits = parsed
+		elif str(bits).is_valid_int():
+			bits = int(bits)
+
+	var undo_data := _capture_cel_undo_data(cel, cel.get_image())
+	var applied := _apply_autotiling_bits_to_tile(tileset.tiles[tile_index], tileset, bits)
+	if applied.get("error", "") != "":
+		return {"success": false, "error": applied["error"]}
+
+	if tileset.has_signal("updated"):
+		tileset.updated.emit()
+	_commit_tilemap_cel_undo(project, cel, target["frame_idx"], target["layer_idx"], "Set Autotiling Bits", undo_data)
+
+	return {
+		"success": true,
+		"data": {
+			"layer_id": _get_or_create_layer_id(target["layer"]),
+			"tile_index": tile_index,
+			"terrain_center_bit": applied.get("terrain_center_bit", -1),
+			"peering_bits": applied.get("peering_bits", []),
+			"autotiling_enabled": _get_autotiling_enabled(),
+		}
+	}
+
+
+func _cmd_enable_autotiling(params: Dictionary) -> Dictionary:
+	var target := _resolve_tilemap_target(params, false)
+	if target.get("error", "") != "":
+		return {"success": false, "error": target["error"]}
+
+	if not params.has("enabled"):
+		return {"success": false, "error": "enable_autotiling requires enabled"}
+	var enabled := bool(params["enabled"])
+	if not _set_autotiling_enabled(enabled):
+		return {"success": false, "error": "Autotiling requires Pixelorama 1.2 or newer"}
+
+	if enabled and not _get_placing_tiles():
+		_set_placing_tiles(true)
+
+	return {
+		"success": true,
+		"data": {
+			"layer_id": _get_or_create_layer_id(target["layer"]),
+			"enabled": _get_autotiling_enabled(),
+			"mode": _tilemap_mode_name(),
+		}
+	}
+
+
+func _cmd_get_tilemap_info(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+
+	var layer_idx: int = project.current_layer
+	if params.has("layer_id") or params.has("layer_name") or params.has("layer") or params.has("index"):
+		layer_idx = _resolve_layer_index(params, project)
+	elif layer_idx >= 0 and layer_idx < project.layers.size() and not _layer_is_tilemap(project.layers[layer_idx]):
+		layer_idx = -1
+		for i in range(project.layers.size()):
+			if _layer_is_tilemap(project.layers[i]):
+				layer_idx = i
+				break
+	if layer_idx < 0 or layer_idx >= project.layers.size():
+		return {"success": false, "error": "No tilemap layer found. Call create_tilemap_layer first."}
+
+	var layer = project.layers[layer_idx]
+	if not _layer_is_tilemap(layer):
+		return {"success": false, "error": "Layer '%s' [%d] is not a tilemap layer" % [str(layer.name), layer_idx]}
+
+	var frame_idx: int = project.current_frame
+	if params.has("frame") and params["frame"] != null:
+		frame_idx = int(params["frame"])
+	if frame_idx < 0 or frame_idx >= project.frames.size():
+		return {"success": false, "error": "Frame index out of bounds: %d" % frame_idx}
+
+	var cel = project.frames[frame_idx].cels[layer_idx]
+	var info := _tilemap_info_dict(project, layer, layer_idx, cel)
+	info["frame"] = frame_idx
+	return {"success": true, "data": info}
+
+
+func _cmd_set_reference_image(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var path: String = str(params.get("path", params.get("file_path", ""))).strip_edges()
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return {"success": false, "error": "Reference image file not found"}
+	var img := Image.new()
+	var err := img.load(path)
+	if err != OK:
+		return {"success": false, "error": "Failed to load reference image"}
+	var open_save = _api.get_node_or_null("/root/OpenSave")
+	if open_save != null and open_save.has_method("import_reference_image_from_image"):
+		open_save.import_reference_image_from_image(img)
+	else:
+		return {"success": false, "error": "Pixelorama OpenSave.import_reference_image_from_image is not available"}
+	var refs = project.reference_images if "reference_images" in project else []
+	if refs.size() == 0:
+		return {"success": false, "error": "Reference image was not added"}
+	var ri = refs[refs.size() - 1]
+	if params.has("opacity") and "opacity" in ri:
+		ri.opacity = clampf(float(params["opacity"]), 0.0, 1.0)
+	if params.has("x") or params.has("y") or params.has("position"):
+		var pos := Vector2(float(params.get("x", 0.0)), float(params.get("y", 0.0)))
+		if params.has("position") and params["position"] is Array and params["position"].size() >= 2:
+			pos = Vector2(float(params["position"][0]), float(params["position"][1]))
+		if "position" in ri:
+			ri.position = pos
+	_refresh_canvas_full()
+	return {
+		"success": true,
+		"data": {
+			"path": path,
+			"index": refs.size() - 1,
+			"opacity": float(ri.opacity) if "opacity" in ri else 1.0,
+			"size": [img.get_width(), img.get_height()],
+		}
+	}
+
+
+func _reference_info(ri, index: int) -> Dictionary:
+	var size := [0, 0]
+	if ri != null and "texture" in ri and ri.texture != null and ri.texture.has_method("get_size"):
+		var tex_size: Vector2 = ri.texture.get_size()
+		size = [int(tex_size.x), int(tex_size.y)]
+	var pos := [0.0, 0.0]
+	if ri != null and "position" in ri:
+		pos = [float(ri.position.x), float(ri.position.y)]
+	return {
+		"index": index,
+		"opacity": float(ri.opacity) if ri != null and "opacity" in ri else 1.0,
+		"visible": bool(ri.visible) if ri != null and "visible" in ri else true,
+		"position": pos,
+		"size": size,
+	}
+
+
+func _cmd_list_reference_images(_params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var refs = project.reference_images if "reference_images" in project else []
+	var out: Array = []
+	for i in range(refs.size()):
+		out.append(_reference_info(refs[i], i))
+	return {"success": true, "data": {"count": out.size(), "reference_images": out}}
+
+
+func _cmd_update_reference_image(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var refs = project.reference_images if "reference_images" in project else []
+	var index: int = int(params.get("index", -1))
+	if index < 0 or index >= refs.size():
+		return {"success": false, "error": "Reference image index out of range"}
+	var ri = refs[index]
+	var ur = project.undo_redo
+	if ur:
+		ur.create_action("Update Reference Image")
+	if params.has("opacity") and "opacity" in ri:
+		var new_opacity := clampf(float(params["opacity"]), 0.0, 1.0)
+		if ur:
+			ur.add_do_property(ri, "opacity", new_opacity)
+			ur.add_undo_property(ri, "opacity", ri.opacity)
+		else:
+			ri.opacity = new_opacity
+	if (params.has("x") or params.has("y") or params.has("position")) and "position" in ri:
+		var pos: Vector2 = ri.position
+		if params.has("x"):
+			pos.x = float(params["x"])
+		if params.has("y"):
+			pos.y = float(params["y"])
+		if params.has("position") and params["position"] is Array and params["position"].size() >= 2:
+			pos = Vector2(float(params["position"][0]), float(params["position"][1]))
+		if ur:
+			ur.add_do_property(ri, "position", pos)
+			ur.add_undo_property(ri, "position", ri.position)
+		else:
+			ri.position = pos
+	if params.has("visible") and "visible" in ri:
+		var new_visible := bool(params["visible"])
+		if ur:
+			ur.add_do_property(ri, "visible", new_visible)
+			ur.add_undo_property(ri, "visible", ri.visible)
+		else:
+			ri.visible = new_visible
+	if ur:
+		ur.commit_action()
+	_refresh_canvas_full()
+	return {"success": true, "data": _reference_info(ri, index)}
+
+
+func _cmd_remove_reference_image(params: Dictionary) -> Dictionary:
+	var project = _api.project.current_project
+	if project == null:
+		return {"success": false, "error": "No active project"}
+	var refs = project.reference_images if "reference_images" in project else []
+	var index: int = int(params.get("index", -1))
+	if index < 0 or index >= refs.size():
+		return {"success": false, "error": "Reference image index out of range"}
+	var ri = refs[index]
+	refs.remove_at(index)
+	if ri != null and ri.has_method("queue_free"):
+		ri.queue_free()
+	elif ri != null and ri.get_parent() != null:
+		ri.get_parent().remove_child(ri)
+	_refresh_canvas_full()
+	return {"success": true, "data": {"removed_index": index, "remaining": refs.size()}}
+
+
+func _cmd_draw_brush_stroke(params: Dictionary) -> Dictionary:
+	var target := _get_target_cel_and_image(params, true)
+	if target.error != "":
+		return {"success": false, "error": target.error}
+	var raw_points = params.get("points", [])
+	if not (raw_points is Array) or raw_points.size() < 1:
+		return {"success": false, "error": "draw_brush_stroke requires at least 1 point"}
+	var pts: Array[Vector2i] = []
+	for pt in raw_points:
+		if pt is Dictionary and pt.has("x") and pt.has("y"):
+			pts.append(Vector2i(int(pt["x"]), int(pt["y"])))
+		elif pt is Array and pt.size() >= 2:
+			pts.append(Vector2i(int(pt[0]), int(pt[1])))
+		else:
+			return {"success": false, "error": "Invalid brush point; expected {x, y} or [x, y]"}
+	var size: int = maxi(1, int(params.get("size", 3)))
+	var hardness: float = clampf(float(params.get("hardness", 1.0)), 0.0, 1.0)
+	var color := _parse_color(params)
+	var blend: bool = bool(params.get("blend", true))
+	var image: Image = target.image
+	var radius := float(size) * 0.5
+	var drawn := 0
+	var stamps: Array[Vector2i] = []
+	if pts.size() == 1:
+		stamps.append(pts[0])
+	else:
+		for i in range(pts.size() - 1):
+			var seg := _bresenham_points(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y)
+			for p in seg:
+				if stamps.is_empty() or stamps[-1] != p:
+					stamps.append(p)
+	var r_i := int(ceil(radius))
+	var coverage := {}
+	for center in stamps:
+		for oy in range(-r_i, r_i + 1):
+			for ox in range(-r_i, r_i + 1):
+				var dist := sqrt(float(ox * ox + oy * oy))
+				if dist > radius:
+					continue
+				var px := center.x + ox
+				var py := center.y + oy
+				if px < 0 or py < 0 or px >= image.get_width() or py >= image.get_height():
+					continue
+				var stamp := color
+				if hardness < 0.999:
+					var core := radius * hardness
+					var alpha := 1.0
+					if dist > core:
+						alpha = 1.0 - ((dist - core) / maxf(radius - core, 0.001))
+					stamp.a *= clampf(alpha, 0.0, 1.0)
+				var key := "%d,%d" % [px, py]
+				if not coverage.has(key) or float(coverage[key].a) < stamp.a:
+					coverage[key] = stamp
+	for key in coverage.keys():
+		var parts: PackedStringArray = str(key).split(",")
+		_put_pixel(image, int(parts[0]), int(parts[1]), coverage[key], blend or coverage[key].a < 0.999)
+		drawn += 1
+	_commit_image_change(image, "Draw Brush Stroke", target.frame, target.layer)
+	return {
+		"success": true,
+		"data": {
+			"pixels_drawn": drawn,
+			"size": size,
+			"hardness": hardness,
+			"frame": target.frame,
+			"layer": target.layer,
+		}
+	}
 

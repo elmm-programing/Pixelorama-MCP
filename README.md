@@ -11,7 +11,7 @@
 [![MCP Server](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-blueviolet)](https://modelcontextprotocol.io/)
 [![Pixelorama](https://img.shields.io/badge/Pixelorama-v1.1.10%20%7C%20v1.2%2B-orange)](https://www.pixelorama.org/)
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A518-brightgreen)](https://nodejs.org/)
-[![Tools](https://img.shields.io/badge/MCP%20tools-70%2B%20(106%20total)-blue)](docs/tool-reference.md)
+[![Tools](https://img.shields.io/badge/MCP%20tools-90%2B%20(196%20total)-blue)](docs/tool-reference.md)
 
 <img src="celestial_astrolabe_shrine_1080p_3x.png" alt="Celestial Astrolabe Shrine: a pixel art lakeside shrine crowned with a glowing astrolabe beneath a cosmic twilight sky, drawn by an AI inside Pixelorama" width="100%">
 
@@ -129,7 +129,7 @@ A pre-compiled **`PixMcpBridge.pck`** plugin is already included right in the pr
 4. The bridge runs automatically in the background on `http://127.0.0.1:7373`. You can verify it anytime by opening `http://127.0.0.1:7373/health` in your browser or running:
    ```bash
    curl http://127.0.0.1:7373/health
-   # Returns: {"status":"ok","server":"pix-mcp-bridge","version":"0.2.3","pixelorama_version":"...","api_version":10}
+   # Returns: {"status":"ok","server":"pix-mcp-bridge","version":"0.7.0","pixelorama_version":"...","api_version":10}
    ```
 
 ### 3. Connect Your MCP Client
@@ -230,14 +230,16 @@ All communication occurs locally via `127.0.0.1:7373`. No canvas data is transmi
 
 ## 🛠️ Toolset Overview
 
-Pixelorama-MCP exposes over 70 tools organized by domain:
+Pixelorama-MCP exposes over 90 tools organized by domain:
 
 ### 1. Canvas & Project Management
 - `create_canvas`: Initialize new projects with custom width, height, and fill.
 - `list_canvases` / `switch_canvas` / `close_canvas`: Multi-tab project workspace management.
-- `crop_to_content`: Trim empty borders without clipping cels or losing coordinate alignment.
+- `crop_to_content` / `crop_to_selection`: Trim empty borders or crop to the current selection.
 - `scale_canvas`: Upscale/downscale projects with nearest-neighbor scaling.
+- `flip_canvas` / `rotate_canvas`: Mirror or rotate the whole project in 90-degree steps.
 - `fit_viewport`: Center and scale the active viewport onto the canvas.
+- `add_guide` / `set_grid` / `set_color_mode`: Alignment guides, grid overlay, and RGBA vs indexed mode.
 
 ### 2. High-Performance Drawing
 - `draw_pixels_fast`: High-throughput flat array drawer (`[x,y,col]` or `[x,y,r,g,b,a]`) executing at 0.02 ms/px.
@@ -267,12 +269,22 @@ Pixelorama-MCP exposes over 70 tools organized by domain:
 ### 6. Animation & Frames
 - `add_frame`, `duplicate_frame`, `delete_frame`, `switch_frame`: Frame sequencing.
 - `copy_cel`, `clear_cel`, `tween_cel`: Cel operations with reversible undo integration.
+- `link_cels` / `unlink_cels`, `set_cel_opacity`, `move_frame`: Linked animation cels, per-cel opacity, and timeline reordering.
+- `play_animation` / `stop_animation`: Preview playback in the editor.
 - `set_fps` / `set_frame_duration`: Playback configuration.
+- `fill_selection` / `erase_selection` / `copy_selection` / `paste_selection`: Act on the current selection mask.
 
 ### 7. Export & Game Engine Integration
 - `export_image` (PNG), `export_gif`, `export_apng`, `export_aseprite_json`.
 - `export_godot_spriteframes`: Ready-to-use Godot 4 `SpriteFrames` resource (`.tres`).
 - `export_godot_tileset`: Ready-to-use Godot 4 `TileSet` resource.
+- `create_tilemap_layer` / `place_tile` / `set_tilemap_mode`: Native Pixelorama tilemap layers for game-level layout.
+- `set_autotiling_bits` / `enable_autotiling` / `get_tilemap_info`: Autotiling peering bits and tilemap inspection.
+- `add_3d_object` / `import_gltf` / `set_3d_transform` / `list_3d_objects`: Pixelorama 1.2+ 3D layer objects, materials, and animation keys.
+- `add_audio_layer` / `set_audio_start_frame` / `get_audio_info`: Timeline audio layers (`.mp3` / `.wav`).
+- `add_layer_effect` / `add_keyframe`: Non-destructive Layer FX and opacity/effect keyframes.
+- `select_polygon` / `select_ellipse` / `expand_selection`: Advanced selection shapes and morphs.
+- `set_cel_offset` / `enable_indexed_mode` / `set_reference_image` / `draw_brush_stroke`: Compact cels, indexed palettes, references, and brush strokes.
 
 See the full [Tool Reference](docs/tool-reference.md) for argument tables and JSON examples.
 

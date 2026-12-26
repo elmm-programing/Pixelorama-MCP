@@ -147,13 +147,14 @@ export const safePointsArray = (minPoints: number = 3) =>
         if (!pt || typeof pt !== "object") {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: `points[${i}]: Expected an object with {x, y}, received ${typeof pt}`,
+            message: `points[${i}]: Expected {x, y} or [x, y], received ${typeof pt}`,
           });
           return;
         }
 
-        const rawX = (pt as Record<string, unknown>).x;
-        const rawY = (pt as Record<string, unknown>).y;
+        const pointObj = pt as Record<string, unknown>;
+        const rawX = Array.isArray(pt) ? pt[0] : pointObj.x;
+        const rawY = Array.isArray(pt) ? pt[1] : pointObj.y;
 
         const parseCoord = (raw: unknown): number => {
           if (typeof raw === "number") return raw;
@@ -186,9 +187,13 @@ export const safePointsArray = (minPoints: number = 3) =>
           return;
         }
 
-        // Round finite values in-place
-        (pt as Record<string, unknown>).x = Math.round(numX);
-        (pt as Record<string, unknown>).y = Math.round(numY);
+        // Round finite values in-place; normalize [x, y] tuples to {x, y}.
+        if (Array.isArray(pt)) {
+          items[i] = { x: Math.round(numX), y: Math.round(numY) };
+        } else {
+          (pt as Record<string, unknown>).x = Math.round(numX);
+          (pt as Record<string, unknown>).y = Math.round(numY);
+        }
       }
     });
 

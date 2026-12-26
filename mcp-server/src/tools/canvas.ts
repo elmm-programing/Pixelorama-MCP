@@ -8,8 +8,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { sendCommand } from "../bridge/pixelorama_client.js";
-import { coerceInt, coerceBool } from "../utils/schema_helpers.js";
-import { resolveSafeInputFile, resolveSafeOutputFile } from "../utils/path_guard.js";
+import { coerceInt, coerceBool, coerceFloat, layerHandleSchema, frameRangeFields } from "../utils/schema_helpers.js";
+import { resolveSafeInputFile, resolveSafeOutputFile, RASTER_INPUT_EXTENSIONS } from "../utils/path_guard.js";
 
 export function registerCanvasTools(server: McpServer): void {
   server.tool(
@@ -510,6 +510,289 @@ export function registerCanvasTools(server: McpServer): void {
               : `❌ ${result.error}`,
           },
         ],
+      };
+    }
+  );
+
+  server.tool(
+    "crop_to_selection",
+    "Crop the canvas to the current selection rectangle using Pixelorama's native undoable crop_to_selection.",
+    {},
+    async () => {
+      const result = await sendCommand("crop_to_selection", {});
+      if (result.success && result.data) {
+        const orig = result.data.original_size as number[];
+        const nsize = result.data.new_size as number[];
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `✅ Cropped canvas to selection: ${orig[0]}×${orig[1]} → ${nsize[0]}×${nsize[1]} px`,
+            },
+          ],
+        };
+      }
+      return { content: [{ type: "text" as const, text: `❌ ${result.error}` }] };
+    }
+  );
+
+  server.tool(
+    "flip_canvas",
+    "Flip pixel content across the whole canvas (or selected layers/frames). Unlike mirror_layer, this is the project-level flip agents use to mirror a sprite or tileset.",
+    {
+      axis: z.enum(["horizontal", "vertical", "both"]).default("horizontal").describe("Flip axis: horizontal (left-right), vertical (top-bottom), or both"),
+      all_layers: coerceBool().default(true).describe("If true, flip every pixel layer"),
+      layer: layerHandleSchema,
+      frame: coerceInt(0).optional().describe("Single frame to flip when all_frames is false"),
+      ...frameRangeFields,
+    },
+    async ({ axis, all_layers, layer, frame, frames, from_frame, to_frame, tag, all_frames }) => {
+      const flipAllFrames = all_frames ?? (frame === undefined && frames === undefined && from_frame === undefined && to_frame === undefined && tag === undefined);
+      const params: Record<string, unknown> = { axis, all_frames: flipAllFrames, all_layers };
+      if (layer !== undefined) params.layer = layer;
+      if (frame !== undefined) params.frame = frame;
+      if (frames !== undefined) params.frames = frames;
+      if (from_frame !== undefined) params.from_frame = from_frame;
+      if (to_frame !== undefined) params.to_frame = to_frame;
+      if (tag !== undefined) params.tag = tag;
+      const result = await sendCommand("flip_canvas", params);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Flipped ${result.data?.cels_flipped ?? 0} cels on axis '${axis}'`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "rotate_canvas",
+    "Rotate the entire project by 90, 180, or 270 degrees. 90/270 swaps canvas width and height. All pixel cels on every frame and layer are rotated.",
+    {
+      degrees: coerceInt().default(90).describe("Rotation in degrees; must be a multiple of 90 (negative values reverse direction)"),
+      clockwise: coerceBool().default(true).describe("Rotate clockwise when true, counter-clockwise when false"),
+    },
+    async ({ degrees, clockwise }) => {
+      const result = await sendCommand("rotate_canvas", { degrees, clockwise });
+      if (result.success && result.data) {
+        const orig = result.data.original_size as number[] | undefined;
+        const nsize = result.data.new_size as number[] | undefined;
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `✅ Rotated canvas ${result.data.degrees_clockwise ?? degrees}° clockwise` +
+                (orig && nsize ? ` (${orig[0]}×${orig[1]} → ${nsize[0]}×${nsize[1]})` : ""),
+            },
+          ],
+        };
+      }
+      return { content: [{ type: "text" as const, text: `❌ ${result.error}` }] };
+    }
+  );
+
+  server.tool(
+    "set_grid",
+    "Show or hide Pixelorama's canvas grid and optional pixel grid. Optionally set tile/grid cell size.",
+    {
+      enabled: coerceBool().default(true).describe("Show the rectangular grid overlay"),
+      pixel_grid: coerceBool().default(false).describe("Show the 1px pixel grid overlay"),
+      width: coerceInt(1, 4096).optional().describe("Optional grid cell width in pixels"),
+      height: coerceInt(1, 4096).optional().describe("Optional grid cell height in pixels"),
+    },
+    async ({ enabled, pixel_grid, width, height }) => {
+      const params: Record<string, unknown> = { enabled, pixel_grid };
+      if (width !== undefined) params.width = width;
+      if (height !== undefined) params.height = height;
+      const result = await sendCommand("set_grid", params);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Grid ${enabled ? "enabled" : "disabled"} (pixel_grid=${pixel_grid})`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "add_guide",
+    "Add a horizontal or vertical ruler guide at a pixel position. Guides persist with the .pxo project.",
+    {
+      type: z.enum(["horizontal", "vertical"]).default("horizontal").describe("Guide orientation"),
+      position: coerceFloat().describe("Pixel position: Y for horizontal guides, X for vertical guides"),
+    },
+    async ({ type, position }) => {
+      const result = await sendCommand("add_guide", { type, position });
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Added ${type} guide at ${position}px`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "get_guides",
+    "List non-symmetry ruler guides on the current project.",
+    {},
+    async () => {
+      const result = await sendCommand("get_guides", {});
+      if (result.success && result.data) {
+        const guides = (result.data.guides as Array<{ type: string; position: number }>) || [];
+        const list = guides.map((g, i) => `  [${i}] ${g.type} @ ${g.position}px`).join("\n") || "  (none)";
+        return { content: [{ type: "text" as const, text: `Guides (${result.data.count}):\n${list}` }] };
+      }
+      return { content: [{ type: "text" as const, text: `❌ ${result.error}` }] };
+    }
+  );
+
+  server.tool(
+    "clear_guides",
+    "Remove ruler guides from the current project. Symmetry guides are preserved. Optionally clear only horizontal or vertical guides.",
+    {
+      type: z.enum(["horizontal", "vertical"]).optional().describe("If set, only remove guides of this orientation"),
+    },
+    async ({ type }) => {
+      const params: Record<string, unknown> = {};
+      if (type !== undefined) params.type = type;
+      const result = await sendCommand("clear_guides", params);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Removed ${result.data?.removed ?? 0} guide(s); ${result.data?.remaining ?? 0} remaining`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "set_color_mode",
+    "Switch the project between RGBA and indexed color mode. Indexed mode snaps drawing to the active palette.",
+    {
+      mode: z.enum(["rgba", "indexed"]).describe("Project color mode"),
+    },
+    async ({ mode }) => {
+      const result = await sendCommand("set_color_mode", { mode });
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: result.success
+              ? `✅ Color mode set to ${result.data?.mode ?? mode}`
+              : `❌ ${result.error}`,
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "set_reference_image",
+    "Load a raster image as a Pixelorama reference image, then optionally set opacity and position.",
+    {
+      path: z.string().describe("Absolute path to a PNG/WebP/JPG/BMP reference image"),
+      opacity: coerceFloat(0, 1).optional().describe("Reference image opacity"),
+      x: coerceFloat().optional().describe("Reference image X position"),
+      y: coerceFloat().optional().describe("Reference image Y position"),
+    },
+    async ({ path: filePath, opacity, x, y }) => {
+      let safePath: string;
+      try {
+        safePath = resolveSafeInputFile(filePath, RASTER_INPUT_EXTENSIONS, undefined, "path");
+      } catch (err) {
+        return { content: [{ type: "text" as const, text: `❌ ${err instanceof Error ? err.message : String(err)}` }] };
+      }
+      const params: Record<string, unknown> = { path: safePath };
+      if (opacity !== undefined) params.opacity = opacity;
+      if (x !== undefined) params.x = x;
+      if (y !== undefined) params.y = y;
+      const result = await sendCommand("set_reference_image", params);
+      return {
+        content: [{
+          type: "text" as const,
+          text: result.success
+            ? `✅ Reference image loaded (${result.data?.size}) opacity=${result.data?.opacity}`
+            : `❌ ${result.error}`,
+        }],
+      };
+    }
+  );
+
+  server.tool(
+    "list_reference_images",
+    "List Pixelorama reference images with index, opacity, visibility, position, and size.",
+    {},
+    async () => {
+      const result = await sendCommand("list_reference_images", {});
+      if (result.success && result.data) {
+        const refs = Array.isArray(result.data.reference_images) ? result.data.reference_images : [];
+        const lines = refs.map((r: { index?: number; opacity?: number; visible?: boolean; position?: unknown }) =>
+          `- [${r.index}] opacity=${r.opacity} visible=${r.visible} pos=${JSON.stringify(r.position)}`
+        );
+        return { content: [{ type: "text" as const, text: `Reference images (${refs.length}):\n${lines.join("\n") || "(none)"}` }] };
+      }
+      return { content: [{ type: "text" as const, text: `❌ ${result.error}` }] };
+    }
+  );
+
+  server.tool(
+    "update_reference_image",
+    "Update opacity, position, or visibility of an existing reference image by index.",
+    {
+      index: coerceInt(0).describe("Reference image index from list_reference_images"),
+      opacity: coerceFloat(0, 1).optional(),
+      x: coerceFloat().optional(),
+      y: coerceFloat().optional(),
+      visible: coerceBool().optional(),
+    },
+    async ({ index, opacity, x, y, visible }) => {
+      const params: Record<string, unknown> = { index };
+      if (opacity !== undefined) params.opacity = opacity;
+      if (x !== undefined) params.x = x;
+      if (y !== undefined) params.y = y;
+      if (visible !== undefined) params.visible = visible;
+      const result = await sendCommand("update_reference_image", params);
+      return {
+        content: [{
+          type: "text" as const,
+          text: result.success
+            ? `✅ Updated reference image ${index}`
+            : `❌ ${result.error}`,
+        }],
+      };
+    }
+  );
+
+  server.tool(
+    "remove_reference_image",
+    "Remove a reference image by index.",
+    {
+      index: coerceInt(0).describe("Reference image index from list_reference_images"),
+    },
+    async ({ index }) => {
+      const result = await sendCommand("remove_reference_image", { index });
+      return {
+        content: [{
+          type: "text" as const,
+          text: result.success ? `✅ Removed reference image ${index}` : `❌ ${result.error}`,
+        }],
       };
     }
   );

@@ -15,6 +15,12 @@ import * as path from "path";
 
 const DEFAULT_MAX_IMPORT_BYTES = 50 * 1024 * 1024; // 50 MB
 
+export const RASTER_INPUT_EXTENSIONS = [".png", ".webp", ".jpg", ".jpeg", ".bmp"];
+export const MODEL_3D_EXTENSIONS = [".gltf", ".glb", ".obj"];
+export const AUDIO_INPUT_EXTENSIONS = [".mp3", ".wav"];
+export const TEXTURE_INPUT_EXTENSIONS = RASTER_INPUT_EXTENSIONS;
+export const SHADER_INPUT_EXTENSIONS = [".gdshader", ".gdshaderinc"];
+
 const BLOCKED_POSIX_PREFIXES = [
   "/etc",
   "/bin",

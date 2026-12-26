@@ -557,3 +557,70 @@ await cmd("export_godot_tileset", {
 // Creates: dungeon_tiles.png and dungeon_tiles.tres
 // In Godot: Assign dungeon_tiles.tres to the TileSet property of a TileMap or TileMapLayer node!
 ```
+
+---
+
+## 11. 3D Props, Audio, FX, Selections, Indexed Palettes
+
+### A. 3D prop layout (Pixelorama 1.2+)
+```javascript
+const layer = await cmd("add_3d_layer", { name: "Props" });
+const box = await cmd("add_3d_object", {
+  layer: layer.data.layer_id,
+  type: "box",
+  name: "Crate",
+  position: [0, 0, 0],
+  scale: [1, 1, 1]
+});
+await cmd("set_3d_material", { layer: layer.data.layer_id, object_id: box.data.object_id, albedo_color: "#c47a3a" });
+await cmd("set_3d_transform", { layer: layer.data.layer_id, object_id: box.data.object_id, rotation: [0, 35, 0] });
+await cmd("add_3d_light", { layer: layer.data.layer_id, type: "omni_light", position: [1.5, 2, 1], energy: 1.2 });
+await cmd("set_3d_camera", { layer: layer.data.layer_id, position: [0, 1.2, 4], fov: 50 });
+await cmd("bake_3d_frame", { layer: layer.data.layer_id, target_layer: pixelLayerId, frame: 0 });
+```
+
+### B. GLTF import onto an existing 3D layer
+```javascript
+await cmd("import_gltf", { layer: layerId, path: "C:/assets/props/lantern.glb" });
+await cmd("list_3d_objects", { layer: layerId });
+```
+
+### C. Opacity and effect keyframes
+```javascript
+await cmd("add_layer_effect", { layer: bodyId, effect_type: "drop_shadow", parameters: { offset: [1, 1] } });
+await cmd("apply_layer_effect", { layer: bodyId, index: 0 });
+await cmd("add_keyframe", { layer: bodyId, property: "opacity", frame: 0, value: 1, transition: "linear" });
+await cmd("add_keyframe", { layer: bodyId, property: "opacity", frame: 7, value: 0.2, transition: "linear" });
+await cmd("add_keyframe", { layer: bodyId, property: "effect:0:offset", frame: 0, value: [1, 1] });
+```
+
+### D. Audio sync
+```javascript
+const audio = await cmd("add_audio_layer", { audio_path: "C:/audio/footstep.wav", start_frame: 2 });
+await cmd("get_audio_info", { layer: audio.data.layer_id });
+await cmd("replace_audio", { layer: audio.data.layer_id, audio_path: "C:/audio/footstep_v2.wav" });
+```
+Invisible audio layers do not play.
+
+### E. Polygon selection
+```javascript
+await cmd("select_polygon", { mode: "replace", points: [{x: 4, y: 4}, {x: 20, y: 6}, {x: 12, y: 22}] });
+await cmd("expand_selection", { width: 1, brush: 1 });
+await cmd("fill_selection", { color: "#2c3e50" });
+```
+
+### F. Indexed palette workflow
+```javascript
+await cmd("enable_indexed_mode", {});
+await cmd("set_indexed_palette", { name: "Sweetie", remap: true });
+await cmd("get_indexed_info", {});
+```
+
+### G. Compact cel offsets
+Drawing stays in canvas coordinates. To keep pixels outside the canvas:
+```javascript
+await cmd("set_cel_offset", { layer: bodyId, frame: 0, x: -8, y: -4 });
+await cmd("get_cel_image_size", { layer: bodyId, frame: 0 });
+```
+Guides (`add_guide` / `get_guides` / `clear_guides`) remain the alignment helpers.
+
